@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.photosearch.data.*
 import com.example.photosearch.ml.EnhancedImageAnalyzer
 import com.example.photosearch.ml.VisionLanguageAnalyzer
+import com.example.photosearch.ml.VlmEndpoint
 import com.example.photosearch.search.*
 import com.example.photosearch.service.AnalysisEvents
 import com.example.photosearch.service.AnalysisPlanner
@@ -57,6 +58,8 @@ data class PhotoSearchState(
     val searchDescription: String? = null,
     val reanalyzingPhoto: Boolean = false,
     val reanalyzeError: String? = null,
+    /** v3.12.0：后台分析期间大模型失败的具体原因（由 AnalysisService 回传）。 */
+    val vlmLastError: String? = null,
     val selectionMode: Boolean = false,
     val selectedIds: Set<Long> = emptySet(),
     val batchReanalyzing: Boolean = false,
@@ -567,7 +570,9 @@ class PhotoViewModel(application: Application) : AndroidViewModel(application) {
                         _state.value.backgroundWatchActive) false
                     else remaining > 0 && p.progress > 0,
                     // v3.11.2：暂停状态由服务单点下发
-                    analysisPaused = p.paused
+                    analysisPaused = p.paused,
+                    // v3.12.0：AI 错误具体原因直达界面
+                    vlmLastError = p.vlmLastError
                 )
                 // v3.11.3：分析停止 / 完成 / 暂停时，把累积但未达阈值的增量
                 // 一次性并入 UI 列表，保证最后一批结果一定可见。
@@ -959,10 +964,14 @@ class PhotoViewModel(application: Application) : AndroidViewModel(application) {
                             description = vlmResult.description
                             vlmKeywords = vlmResult.keywords
                         } else {
-                            _state.value = _state.value.copy(reanalyzeError = "VLM 分析失败: ${vlmResult.error}")
+                            _state.value = _state.value.copy(
+                                reanalyzeError = VlmEndpoint.withConfigHint(vlmResult.error)
+                            )
                         }
                     } catch (e: Exception) {
-                        _state.value = _state.value.copy(reanalyzeError = "VLM 分析异常: ${e.message}")
+                        _state.value = _state.value.copy(
+                            reanalyzeError = VlmEndpoint.withConfigHint(VlmEndpoint.formatException(e))
+                        )
                     }
                     AppConfig.removeVlmSelectedIds(context, listOf(photo.id))
                 }

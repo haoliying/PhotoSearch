@@ -19,6 +19,7 @@ import com.example.photosearch.MainActivity
 import com.example.photosearch.data.*
 import com.example.photosearch.ml.EnhancedImageAnalyzer
 import com.example.photosearch.ml.VisionLanguageAnalyzer
+import com.example.photosearch.ml.VlmEndpoint
 import com.example.photosearch.search.VlmMode
 import com.example.photosearch.search.VlmPolicy
 import com.example.photosearch.search.VlmPolicyConfig
@@ -142,7 +143,9 @@ class AnalysisService : Service() {
         val vlmEnabled: Boolean = false,
         val vlmErrors: Int = 0,
         /** v3.11.2：显式暂停中（守护仍常驻，只是不处理照片）。 */
-        val paused: Boolean = false
+        val paused: Boolean = false,
+        /** v3.12.0：大模型失败的首条具体原因，直接回传前端展示，不再只写 Logcat。 */
+        val vlmLastError: String? = null
     )
 
     /**
@@ -260,6 +263,10 @@ class AnalysisService : Service() {
     private var analysisJob: Job? = null
     private var onDeviceAnalyzer: EnhancedImageAnalyzer? = null
     private var vlmAnalyzer: VisionLanguageAnalyzer? = null
+    /** v3.12.0：本轮 AI 失败的首条可读原因，供通知栏与首页提示共用。 */
+    @Volatile
+    private var lastVlmError: String? = null
+    private val vlmErrorLock = Any()
 
     /** 上一次对账的相册 id 快照，用于检测运行期新增/删除。 */
     @Volatile
@@ -585,6 +592,7 @@ class AnalysisService : Service() {
         var degradedNotified = false
         val vlmErrorCount = AtomicInteger(0)
         vlmDegraded = false
+        synchronized(vlmErrorLock) { lastVlmError = null }
 
         val buffer = ArrayList<Pair<Long, PhotoMetadata>>(RESULT_BATCH_MAX)
         var lastFlushMs = System.currentTimeMillis()
@@ -594,7 +602,7 @@ class AnalysisService : Service() {
         updateState(
             isRunning = true, progress = done, total = photos.size, isComplete = false,
             isResumed = plan.resumed, vlmEnabled = useVlm, vlmErrors = 0,
-            paused = pausedFlag
+            paused = pausedFlag, vlmLastError = null
         )
         val startText = if (plan.resumed) {
             "继续分析：还剩 ${plan.pendingCount} 张（已完成 ${plan.doneCount}）"
@@ -672,7 +680,9 @@ class AnalysisService : Service() {
                     if (vlmDegraded && !degradedNotified) {
                         degradedNotified = true
                         updateNotification(
-                            "AI 频繁出错，本轮改用本地分析（下次自动补齐）", done, photos.size
+                            VlmEndpoint.withConfigHint(lastVlmError).ifBlank {
+                                "AI 频繁出错，本轮改用本地分析（下次自动补齐）"
+                            }, done, photos.size
                         )
                     }
 
@@ -695,7 +705,8 @@ class AnalysisService : Service() {
 
                     val statusText = if (useVlm) {
                         "后台分析 $done / ${photos.size}" +
-                                if (vlmErrorCount.get() > 0) " (AI错误:${vlmErrorCount.get()})" else ""
+                                (if (vlmErrorCount.get() > 0) " (AI错误:${vlmErrorCount.get()})" else "") +
+                                (if (lastVlmError != null) "：${lastVlmError!!.take(60)}" else "")
                     } else {
                         "后台分析 $done / ${photos.size}（${parallelism} 路并发）"
                     }
@@ -843,10 +854,18 @@ class AnalysisService : Service() {
                     description = vlmResult.description
                     vlmKeywords = vlmResult.keywords
                 } else {
+                    val msg = vlmResult.error ?: "未知错误"
+                    recordVlmError(msg)
                     vlmErrorCount.incrementAndGet()
-                    Log.w(TAG, "AI分析失败 [${photo.id}]: ${vlmResult.error}")
+                    Log.w(TAG, "AI分析失败 [${photo.id}]: $msg")
+                    if (VlmEndpoint.isFatalConfigError(msg)) {
+                        vlmDegraded = true
+                        Log.w(TAG, "AI 配置/鉴权类错误，立即熔断本轮调用：$msg")
+                    }
                 }
             } catch (e: Exception) {
+                val msg = VlmEndpoint.formatException(e)
+                recordVlmError(msg)
                 vlmErrorCount.incrementAndGet()
                 Log.e(TAG, "AI异常 [${photo.id}]", e)
             }
@@ -855,9 +874,9 @@ class AnalysisService : Service() {
                     AppConfig.removeVlmSelectedIds(this, listOf(photo.id))
                 }
             }
-            if (vlmErrorCount.get() >= 20) {
+            if (vlmErrorCount.get() >= 5) {
                 vlmDegraded = true
-                Log.w(TAG, "AI 连续失败 20 次，本轮降级为本地分析")
+                Log.w(TAG, "AI 连续失败 5 次，本轮降级为本地分析（错误：${lastVlmError}）")
             }
         }
 
@@ -866,6 +885,13 @@ class AnalysisService : Service() {
             description = description,
             vlmKeywords = vlmKeywords
         )
+    }
+
+    /** v3.12.0：保留第一条 AI 错误，避免被后续重复错误刷掉。 */
+    private fun recordVlmError(message: String) {
+        synchronized(vlmErrorLock) {
+            lastVlmError = VlmEndpoint.firstError(lastVlmError, message)
+        }
     }
 
     /** v3.11.0：从配置读取一次策略快照（含网络条件判断）。 */
@@ -909,7 +935,7 @@ class AnalysisService : Service() {
         updateState(
             isRunning = true, progress = value, total = total, isComplete = false,
             isResumed = isResumed, vlmEnabled = vlmEnabled, vlmErrors = vlmErrors,
-            paused = pausedFlag
+            paused = pausedFlag, vlmLastError = lastVlmError
         )
         // v3.11.3：force 帧（收尾 / 暂停 / 完成）必发；其余按 900ms 降频，
         // 避免 25000 张分析期间数千次构造 PendingIntent + Binder 事务。
@@ -954,12 +980,14 @@ class AnalysisService : Service() {
         isResumed: Boolean = _analysisState.value.isResumed,
         vlmEnabled: Boolean = _analysisState.value.vlmEnabled,
         vlmErrors: Int = _analysisState.value.vlmErrors,
-        paused: Boolean = _analysisState.value.paused
+        paused: Boolean = _analysisState.value.paused,
+        vlmLastError: String? = _analysisState.value.vlmLastError
     ) {
         _analysisState.value = AnalysisProgress(
             isRunning = isRunning, progress = progress, total = total,
             isComplete = isComplete, isResumed = isResumed,
-            vlmEnabled = vlmEnabled, vlmErrors = vlmErrors, paused = paused
+            vlmEnabled = vlmEnabled, vlmErrors = vlmErrors, paused = paused,
+            vlmLastError = vlmLastError
         )
     }
 

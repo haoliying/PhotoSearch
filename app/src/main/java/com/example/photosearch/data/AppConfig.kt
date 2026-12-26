@@ -16,6 +16,9 @@ object AppConfig {
     private const val KEY_SEGMENT_SIZE = "analysis_segment_size"
     private const val KEY_API_KEY = "vlm_api_key"
     private const val KEY_API_PROVIDER = "vlm_api_provider"
+    // v3.12.0：接口地址与模型名可自由配置（覆盖预设 / 自定义任意 OpenAI 兼容服务）
+    private const val KEY_VLM_BASE_URL = "vlm_base_url"
+    private const val KEY_VLM_MODEL = "vlm_model"
     private const val KEY_USE_VLM = "use_vlm"
     private const val KEY_AUTO_RESUME = "auto_resume_analysis"
     private const val DEFAULT_SEGMENT_SIZE = 200
@@ -62,6 +65,28 @@ object AppConfig {
 
     fun setApiProvider(context: Context, provider: String) {
         prefs(context).edit().putString(KEY_API_PROVIDER, provider).apply()
+    }
+
+    /** v3.12.0：可覆盖的接口地址；未设置时回退到当前服务商预设。 */
+    fun getVlmBaseUrl(context: Context): String {
+        val stored = prefs(context).getString(KEY_VLM_BASE_URL, null)
+        if (stored != null) return stored
+        return com.example.photosearch.ml.VlmEndpoint.preset(getApiProvider(context)).baseUrl
+    }
+
+    fun setVlmBaseUrl(context: Context, baseUrl: String) {
+        prefs(context).edit().putString(KEY_VLM_BASE_URL, baseUrl.trim()).apply()
+    }
+
+    /** v3.12.0：可覆盖的模型名；未设置时回退到当前服务商预设。 */
+    fun getVlmModel(context: Context): String {
+        val stored = prefs(context).getString(KEY_VLM_MODEL, null)
+        if (stored != null) return stored
+        return com.example.photosearch.ml.VlmEndpoint.preset(getApiProvider(context)).modelName
+    }
+
+    fun setVlmModel(context: Context, model: String) {
+        prefs(context).edit().putString(KEY_VLM_MODEL, model.trim()).apply()
     }
 
     // ------------------------------------------------------------------

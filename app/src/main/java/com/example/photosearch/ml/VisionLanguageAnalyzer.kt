@@ -18,13 +18,11 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * Vision-Language Model analyzer using cloud VLM APIs.
+ * Vision-Language Model analyzer using OpenAI-compatible VLM APIs.
  *
- * 支持的国内免费 API（均兼容 OpenAI 格式）：
- * - 智谱AI (glm-4v-flash) — 完全免费
- * - 阿里通义千问 (qwen-vl-plus) — 有免费额度
- * - DeepSeek (deepseek-chat) — 有免费额度
- * - 硅基流动 (Qwen/Qwen2-VL-7B-Instruct) — 有免费额度
+ * v3.12.0：接口地址与模型名不再写死——从 [AppConfig] 读取用户可覆盖的
+ * Base URL / 模型名，支持「自定义」接入任何 OpenAI 兼容服务；所有失败都返回
+ * 可读的中文诊断（[VlmEndpoint]），并通过 [testConnection] 供设置页即时排错。
  */
 class VisionLanguageAnalyzer(private val context: Context) {
 
@@ -33,10 +31,9 @@ class VisionLanguageAnalyzer(private val context: Context) {
         private const val READ_TIMEOUT = 60_000
         private const val MAX_IMAGE_SIZE = 1024
         private const val JPEG_QUALITY = 80
+        private const val MAX_RESPONSE_BYTES = 128 * 1024
 
-        /**
-         * Provider configurations: displayName, apiUrl, modelName, apiKeyUrl
-         */
+        /** 兼容旧调用点：预设服务商（displayName, apiUrl, modelName, apiKeyUrl, freeInfo）。 */
         data class ProviderConfig(
             val id: String,
             val displayName: String,
@@ -46,44 +43,14 @@ class VisionLanguageAnalyzer(private val context: Context) {
             val freeInfo: String
         )
 
-        val PROVIDERS = listOf(
-            ProviderConfig(
-                id = "zhipu",
-                displayName = "智谱AI (免费)",
-                apiUrl = "https://open.bigmodel.cn/api/paas/v4/chat/completions",
-                modelName = "glm-4v-flash",
-                apiKeyUrl = "https://open.bigmodel.cn/usercenter/apikeys",
-                freeInfo = "注册即送免费额度，glm-4v-flash 完全免费"
-            ),
-            ProviderConfig(
-                id = "dashscope",
-                displayName = "通义千问 (免费额度)",
-                apiUrl = "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
-                modelName = "qwen-vl-plus",
-                apiKeyUrl = "https://dashscope.console.aliyun.com/apiKey",
-                freeInfo = "阿里云账号开通后有免费 token 额度"
-            ),
-            ProviderConfig(
-                id = "deepseek",
-                displayName = "DeepSeek (不支持图片，勿选)",
-                apiUrl = "https://api.deepseek.com/chat/completions",
-                modelName = "deepseek-chat",
-                apiKeyUrl = "https://platform.deepseek.com/api_keys",
-                freeInfo = "deepseek-chat 是纯文本模型，无法分析图片；请改用智谱AI / 通义千问 / 硅基流动"
-            ),
-            ProviderConfig(
-                id = "siliconflow",
-                displayName = "硅基流动 (免费额度)",
-                apiUrl = "https://api.siliconflow.cn/v1/chat/completions",
-                modelName = "Qwen/Qwen2-VL-7B-Instruct",
-                apiKeyUrl = "https://cloud.siliconflow.cn/account/ak",
-                freeInfo = "注册后有免费额度，支持多种开源模型"
-            )
-        )
-
-        fun getProviderConfig(providerId: String): ProviderConfig {
-            return PROVIDERS.find { it.id == providerId } ?: PROVIDERS[0]
+        val PROVIDERS: List<ProviderConfig> = VlmEndpoint.PRESETS.map {
+            ProviderConfig(it.id, it.displayName, it.apiUrl, it.modelName, it.apiKeyUrl, it.freeInfo)
         }
+
+        fun getProviderConfig(providerId: String): ProviderConfig =
+            VlmEndpoint.preset(providerId).let {
+                ProviderConfig(it.id, it.displayName, it.apiUrl, it.modelName, it.apiKeyUrl, it.freeInfo)
+            }
     }
 
     data class VlmResult(
@@ -93,47 +60,95 @@ class VisionLanguageAnalyzer(private val context: Context) {
         val error: String? = null
     )
 
+    /** 当前生效的完整端点（供设置页回显 / 测试连接使用）。 */
+    fun currentSpec(): VlmEndpoint.Spec {
+        val providerId = AppConfig.getApiProvider(context)
+        return VlmEndpoint.resolve(
+            AppConfig.getVlmBaseUrl(context),
+            AppConfig.getVlmModel(context),
+            providerId
+        )
+    }
+
     suspend fun analyzePhoto(uri: Uri): VlmResult {
         return withContext(Dispatchers.IO) {
-            val providerId = AppConfig.getApiProvider(context)
             val apiKey = AppConfig.getApiKey(context)
-
-            if (apiKey.isBlank()) {
-                return@withContext VlmResult("", emptyList(), false, "API Key 未配置")
+            val spec = currentSpec()
+            val configError = VlmEndpoint.validate(apiKey, spec.apiUrl, spec.modelName)
+            if (configError != null) {
+                return@withContext VlmResult("", emptyList(), false, configError)
             }
-            if (providerId == "deepseek") {
+            if (VlmEndpoint.isTextOnlyModel(spec.modelName, AppConfig.getApiProvider(context))) {
                 return@withContext VlmResult("", emptyList(), false,
-                    "DeepSeek 是纯文本模型，无法分析图片；请在设置里改用智谱AI / 通义千问 / 硅基流动")
+                    "「${spec.modelName}」是纯文本模型，无法分析图片；请在「设置 → 云端服务配置」换用视觉模型（如 Qwen/Qwen2.5-VL-7B-Instruct、glm-4v-flash、qwen-vl-plus）")
             }
 
             try {
                 val bitmap = loadAndResizeBitmap(uri)
                     ?: return@withContext VlmResult("", emptyList(), false, "无法加载图片")
-                val base64Image = bitmapToBase64(bitmap)
-                if (!bitmap.isRecycled) bitmap.recycle()
-
-                val config = getProviderConfig(providerId)
-                analyzeWithOpenAICompatible(config, apiKey, base64Image)
+                val base64Image = try {
+                    bitmapToBase64(bitmap)
+                } finally {
+                    if (!bitmap.isRecycled) bitmap.recycle()
+                }
+                analyzeWithOpenAICompatible(spec, apiKey, base64Image)
             } catch (e: Exception) {
-                e.printStackTrace()
-                VlmResult("", emptyList(), false, "分析失败: ${e.message}")
+                VlmResult("", emptyList(), false, VlmEndpoint.formatException(e))
             }
         }
     }
 
     /**
-     * Unified OpenAI-compatible API call.
-     * All supported Chinese providers use this format.
+     * 设置页「测试连接」：发一个极小的纯文本请求，用与图片分析完全相同的
+     * 地址 / 模型名 / Key，让用户在跑几万张之前立刻看到配置错误原因。
      */
+    suspend fun testConnection(): VlmResult {
+        return withContext(Dispatchers.IO) {
+            val apiKey = AppConfig.getApiKey(context)
+            val spec = currentSpec()
+            val configError = VlmEndpoint.validate(apiKey, spec.apiUrl, spec.modelName)
+            if (configError != null) {
+                return@withContext VlmResult("", emptyList(), false, configError)
+            }
+            try {
+                val requestBody = JSONObject().apply {
+                    put("model", spec.modelName)
+                    put("max_tokens", 8)
+                    put("temperature", 0.0)
+                    put("messages", JSONArray().put(JSONObject().apply {
+                        put("role", "user")
+                        put("content", "请只回复 OK")
+                    }))
+                }
+                val response = post(spec.apiUrl, apiKey, requestBody)
+                if (response.code != 200) {
+                    return@withContext VlmResult(
+                        "", emptyList(), false,
+                        VlmEndpoint.formatHttpError(response.code, response.body)
+                    )
+                }
+                val parsed = parseResponse(response.body, spec.displayName)
+                if (!parsed.success) return@withContext parsed
+                val warning = if (VlmEndpoint.isTextOnlyModel(spec.modelName, AppConfig.getApiProvider(context))) {
+                    "；注意：该模型为纯文本模型，分析图片需换视觉模型"
+                } else ""
+                VlmResult(
+                    "连接成功：${spec.displayName} / ${spec.modelName}$warning",
+                    emptyList(), true
+                )
+            } catch (e: Exception) {
+                VlmResult("", emptyList(), false, VlmEndpoint.formatException(e))
+            }
+        }
+    }
+
     private fun analyzeWithOpenAICompatible(
-        config: ProviderConfig,
+        spec: VlmEndpoint.Spec,
         apiKey: String,
         base64Image: String
     ): VlmResult {
-        val url = URL(config.apiUrl)
-
         val requestBody = JSONObject().apply {
-            put("model", config.modelName)
+            put("model", spec.modelName)
             put("max_tokens", 1024)
             put("temperature", 0.1)
             put("messages", JSONArray().put(JSONObject().apply {
@@ -152,8 +167,25 @@ class VisionLanguageAnalyzer(private val context: Context) {
                 )
             }))
         }
+        return try {
+            val response = post(spec.apiUrl, apiKey, requestBody)
+            if (response.code != 200) {
+                VlmResult(
+                    "", emptyList(), false,
+                    VlmEndpoint.formatHttpError(response.code, response.body)
+                )
+            } else {
+                parseResponse(response.body, "${spec.displayName} / ${spec.modelName}")
+            }
+        } catch (e: Exception) {
+            VlmResult("", emptyList(), false, VlmEndpoint.formatException(e))
+        }
+    }
 
-        val connection = (url.openConnection() as HttpURLConnection).apply {
+    private data class HttpReply(val code: Int, val body: String)
+
+    private fun post(apiUrl: String, apiKey: String, requestBody: JSONObject): HttpReply {
+        val connection = (URL(apiUrl).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             doOutput = true
             connectTimeout = CONNECT_TIMEOUT
@@ -161,35 +193,49 @@ class VisionLanguageAnalyzer(private val context: Context) {
             setRequestProperty("Content-Type", "application/json")
             setRequestProperty("Authorization", "Bearer $apiKey")
         }
-
-        connection.outputStream.use { it.write(requestBody.toString().toByteArray()) }
-
-        val responseCode = connection.responseCode
-        val responseBody = if (responseCode == 200) {
-            connection.inputStream.bufferedReader().readText()
-        } else {
-            val error = connection.errorStream?.bufferedReader()?.readText() ?: "Unknown error"
-            return VlmResult("", emptyList(), false,
-                "${config.displayName} API 错误 ($responseCode): $error")
+        try {
+            connection.outputStream.use { it.write(requestBody.toString().toByteArray(Charsets.UTF_8)) }
+            val code = connection.responseCode
+            val stream = if (code == 200) connection.inputStream else connection.errorStream
+            return HttpReply(code, readLimited(stream, MAX_RESPONSE_BYTES))
+        } finally {
+            try { connection.disconnect() } catch (_: Exception) { }
         }
+    }
 
-        return parseResponse(responseBody, config.displayName)
+    /** 限长读取响应，避免异常响应体把内存顶爆或长时间卡住。 */
+    private fun readLimited(stream: java.io.InputStream?, maxBytes: Int): String {
+        if (stream == null) return ""
+        return stream.bufferedReader(Charsets.UTF_8).use { reader ->
+            val sb = StringBuilder()
+            val buf = CharArray(2048)
+            var n = reader.read(buf)
+            while (n != -1 && sb.length < maxBytes) {
+                sb.append(buf, 0, minOf(n, maxBytes - sb.length))
+                if (sb.length < maxBytes) n = reader.read(buf)
+            }
+            sb.toString()
+        }
     }
 
     private fun parseResponse(responseBody: String, providerName: String): VlmResult {
         return try {
             val json = JSONObject(responseBody)
 
-            // Check for error
             if (json.has("error")) {
-                val error = json.getJSONObject("error")
-                val msg = error.optString("message", "未知错误")
-                return VlmResult("", emptyList(), false, "$providerName: $msg")
+                val error = json.opt("error")
+                val msg = when (error) {
+                    is JSONObject -> error.optString("message", "未知错误")
+                    is String -> error
+                    else -> "未知错误"
+                }
+                return VlmResult("", emptyList(), false,
+                    VlmEndpoint.extractServerMessage(msg).ifBlank { "$providerName: $msg" })
             }
 
             val choices = json.optJSONArray("choices")
             if (choices == null || choices.length() == 0) {
-                return VlmResult("", emptyList(), false, "$providerName 返回为空")
+                return VlmResult("", emptyList(), false, "$providerName 返回为空（无 choices）")
             }
 
             val text = choices.getJSONObject(0)
@@ -202,7 +248,8 @@ class VisionLanguageAnalyzer(private val context: Context) {
 
             parseVlmText(text)
         } catch (e: Exception) {
-            VlmResult("", emptyList(), false, "解析 $providerName 响应失败: ${e.message}")
+            VlmResult("", emptyList(), false,
+                "解析 $providerName 响应失败：${VlmEndpoint.formatException(e)}")
         }
     }
 
@@ -341,10 +388,7 @@ class VisionLanguageAnalyzer(private val context: Context) {
         }
     }
 
-    /**
-     * 应用 EXIF 旋转。BitmapFactory.decodeStream 不会自动处理 orientation，
-     * 竖拍照片会「躺着」送进 VLM / ML Kit，物体与文字识别质量明显下降。
-     */
+    /** 应用 EXIF 旋转。竖拍照片不旋转会导致识别质量明显下降。 */
     @Suppress("DEPRECATION")
     private fun rotateByExif(uri: Uri, bitmap: Bitmap): Bitmap {
         return try {

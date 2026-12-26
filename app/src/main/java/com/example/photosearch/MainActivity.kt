@@ -183,7 +183,9 @@ class MainActivity : ComponentActivity() {
                                 onContinueAnalysis = { viewModel.continueBackgroundAnalysis() },
                                 // v3.11.4 搜索准确度与匹配度展示
                                 matchAccuracy = state.matchAccuracy,
-                                matchPercents = state.matchPercents
+                                matchPercents = state.matchPercents,
+                                // v3.12.0 大模型错误直达界面
+                                vlmLastError = state.vlmLastError
                             )
                         }
                     }

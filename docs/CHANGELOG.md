@@ -7,9 +7,9 @@
 
 | 项目 | 值 |
 | --- | --- |
-| 版本名 | 3.11.5 |
-| versionCode | 19 |
-| 发布日期 | 2026-11-15 |
+| 版本名 | 3.12.0 |
+| versionCode | 20 |
+| 发布日期 | 2026-12-26 |
 | 包名 | `com.example.photosearch` |
 | 最低 Android | API 26（Android 8.0） |
 | 编译目标 | API 34 |
@@ -19,6 +19,7 @@
 
 | 版本 | 日期 | 主题 | 详细文档 |
 | --- | --- | --- | --- |
+| v3.12.0 | 2026-12-26 | 大模型自由配置 · 错误可见 · 一键测试连接 | [CHANGELOG_v3.12.0.md](CHANGELOG_v3.12.0.md) |
 | v3.11.5 | 2026-11-15 | 修复严格档搜不到 · 匹配度口径统一 | [CHANGELOG_v3.11.5.md](CHANGELOG_v3.11.5.md) |
 | v3.11.4 | 2026-11-15 | 搜索准确度可调 · 标签与关键字匹配度门槛 | [CHANGELOG_v3.11.4.md](CHANGELOG_v3.11.4.md) |
 | v3.11.3 | 2026-11-14 | 修复大相册（2 万张以上）打开后闪退 · 内存保护 | [CHANGELOG_v3.11.3.md](CHANGELOG_v3.11.3.md) |
@@ -34,6 +35,24 @@
 | v3.5.1 | 2026-11-07 | 修复相册照片不可见 | — |
 | v3.5.0 | 2026-11-07 | 搜索准确度修复、首个签名发行版 | [SEARCH_ACCURACY.md](SEARCH_ACCURACY.md) |
 | v3.1 及更早 | 初始版本 | 相册扫描、本地标签、VLM 描述、自然语言检索 | — |
+
+---
+
+## v3.12.0 · 大模型自由配置 · 错误可见 · 一键测试连接
+
+**解决的问题**：用户反馈「填入硅基流动的 Key，再分析的时候无法提示错误，修改为支持自己配置，包括其他模型也一样」。
+
+**根因**：
+1. `VisionLanguageAnalyzer` 把四家服务商的接口地址与模型名写死，`getProviderConfig()` 找不到时静默回退到智谱；用户无法修改模型名（硅基流动模型改名 / 下线时必然失败）或接入其他服务。
+2. `AnalysisService.analyzeOne()` 对 VLM 失败只 `Log.w` + 累加 `vlmErrorCount`，前端只看到「AI错误:N」，具体错误（401 / 403 / 404 / 429 / 超时）从未回传；配置类错误还会对几万张照片反复重试。
+
+**改动**：
+- 新增 `ml/VlmEndpoint.kt`：预设 + 覆盖 + 自定义解析、URL 规范化（Base URL 或完整端点、http 本机服务）、配置校验、HTTP 错误中文诊断与服务端消息提炼、网络异常诊断、致命配置错误熔断判定、纯文本模型识别。
+- 改造 `ml/VisionLanguageAnalyzer.kt`：从 `AppConfig` 读取可覆盖地址与模型名；响应限长读取并 `disconnect()`；新增 `testConnection()` 一键连通性测试。
+- `data/AppConfig.kt` 新增 `KEY_VLM_BASE_URL` / `KEY_VLM_MODEL`，旧配置自动回退到当前服务商预设，无需重填。
+- `service/AnalysisService.kt`：`AnalysisProgress.vlmLastError` 回传首条具体错误到首页提示条与通知栏；401/403/404 等配置类错误立即熔断，普通错误连续 5 次降级本地分析（原 20 次）。
+- `ui/screens/SettingsScreen.kt`：新增「自定义」服务商、可编辑接口地址与模型名、「测试连接」按钮与即时结果；`HomeScreen` 新增红色错误提示条与「去检查配置」入口。
+- 新增 `tools/V317Eval.kt`，历史 12 套评测全部复跑通过（详见 [CHANGELOG_v3.12.0.md](CHANGELOG_v3.12.0.md)）。
 
 ---
 

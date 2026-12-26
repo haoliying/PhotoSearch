@@ -20,7 +20,9 @@ import android.content.Intent
 import android.provider.Settings
 import com.example.photosearch.data.AppConfig
 import com.example.photosearch.ml.VisionLanguageAnalyzer
+import com.example.photosearch.ml.VlmEndpoint
 import com.example.photosearch.search.MatchAccuracy
+import kotlinx.coroutines.launch
 import com.example.photosearch.search.VlmMode
 import com.example.photosearch.ui.theme.*
 import kotlin.math.roundToInt
@@ -42,6 +44,12 @@ fun SettingsScreen(
 ) {
     var apiKey by remember { mutableStateOf(AppConfig.getApiKey(context)) }
     var apiProvider by remember { mutableStateOf(AppConfig.getApiProvider(context)) }
+    // v3.12.0：接口地址与模型名可自由配置（覆盖预设或自定义任意 OpenAI 兼容服务）
+    var apiBaseUrl by remember { mutableStateOf(AppConfig.getVlmBaseUrl(context)) }
+    var modelName by remember { mutableStateOf(AppConfig.getVlmModel(context)) }
+    var testing by remember { mutableStateOf(false) }
+    var testResult by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+    val testScope = rememberCoroutineScope()
     var modeId by remember { mutableStateOf(AppConfig.getVlmModeId(context)) }
     var thresholdPct by remember {
         mutableStateOf((AppConfig.getUncertainThreshold(context) * 100).toInt().toString())
@@ -56,8 +64,8 @@ fun SettingsScreen(
     var backgroundWatch by remember { mutableStateOf(AppConfig.isBackgroundWatchEnabled(context)) }
     var saved by remember { mutableStateOf(false) }
 
-    val providers = VisionLanguageAnalyzer.PROVIDERS
-    val selectedProvider = providers.find { it.id == apiProvider } ?: providers[0]
+    val providers = VlmEndpoint.PRESETS
+    val selectedProvider = VlmEndpoint.preset(apiProvider)
     val versionText = remember { appVersion(context) }
     val mode = VlmMode.fromId(modeId)
     val selectedCount = remember(modeId, saved) { AppConfig.getVlmSelectedIds(context).size }
@@ -353,10 +361,10 @@ fun SettingsScreen(
                 }
             }
 
-            // ---------------- 云端服务配置（仅策略非 OFF 时显示） ----------------
+            // ---------------- 云端服务配置（v3.12.0：可自定义任意 OpenAI 兼容模型） ----------------
             if (mode != VlmMode.OFF) {
                 Text(
-                    text = "云端服务配置",
+                    text = "云端服务配置（可自定义任意模型）",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = OnSurface
@@ -373,7 +381,18 @@ fun SettingsScreen(
                             providers.forEach { provider ->
                                 FilterChip(
                                     selected = apiProvider == provider.id,
-                                    onClick = { apiProvider = provider.id; saved = false },
+                                    onClick = {
+                                        apiProvider = provider.id
+                                        // 选预设时自动填入该服务默认地址与模型名；选「自定义」保留当前填写以便微调
+                                        if (provider.id != VlmEndpoint.PROVIDER_CUSTOM &&
+                                            provider.baseUrl.isNotBlank()
+                                        ) {
+                                            apiBaseUrl = provider.baseUrl
+                                            modelName = provider.modelName
+                                        }
+                                        testResult = null
+                                        saved = false
+                                    },
                                     label = {
                                         Text(
                                             text = provider.displayName,
@@ -393,10 +412,30 @@ fun SettingsScreen(
                             color = Primary,
                             fontWeight = FontWeight.Medium
                         )
-                        Spacer(modifier = Modifier.height(16.dp))
+                        Spacer(modifier = Modifier.height(12.dp))
+                        OutlinedTextField(
+                            value = apiBaseUrl,
+                            onValueChange = { apiBaseUrl = it; testResult = null; saved = false },
+                            label = { Text("接口地址（Base URL）") },
+                            placeholder = { Text("https://api.siliconflow.cn/v1") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(8.dp)
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = modelName,
+                            onValueChange = { modelName = it; testResult = null; saved = false },
+                            label = { Text("模型名称") },
+                            placeholder = { Text("Qwen/Qwen2.5-VL-7B-Instruct") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(8.dp)
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
                         OutlinedTextField(
                             value = apiKey,
-                            onValueChange = { apiKey = it; saved = false },
+                            onValueChange = { apiKey = it; testResult = null; saved = false },
                             label = { Text("API Key") },
                             placeholder = { Text("粘贴你的 API Key") },
                             singleLine = true,
@@ -405,9 +444,61 @@ fun SettingsScreen(
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            text = "获取 API Key: ${selectedProvider.apiKeyUrl}",
+                            text = "接口地址与模型名均可修改，填什么就用什么，不限制服务商。" +
+                                if (selectedProvider.apiKeyUrl.isNotBlank())
+                                    " 获取 API Key: ${selectedProvider.apiKeyUrl}"
+                                else "",
                             style = MaterialTheme.typography.bodySmall,
                             color = Primary
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Button(
+                                onClick = {
+                                    // 先用当前编辑内容落盘，确保「测试连接」与真实分析使用同一份配置
+                                    AppConfig.setApiProvider(context, apiProvider)
+                                    AppConfig.setVlmBaseUrl(context, apiBaseUrl)
+                                    AppConfig.setVlmModel(context, modelName)
+                                    AppConfig.setApiKey(context, apiKey)
+                                    testing = true
+                                    testResult = null
+                                    testScope.launch {
+                                        val result = VisionLanguageAnalyzer(context).testConnection()
+                                        testResult = result.success to
+                                            (result.description.ifBlank { result.error ?: "连接失败" })
+                                        testing = false
+                                    }
+                                },
+                                enabled = !testing,
+                                colors = ButtonDefaults.buttonColors(containerColor = Secondary),
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Text(if (testing) "测试中…" else "测试连接", fontSize = 12.sp)
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                "出错会直接显示具体原因，不必等分析开始",
+                                fontSize = 10.sp,
+                                color = OnSurface.copy(alpha = 0.55f),
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        if (testResult != null) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = (if (testResult!!.first) "✓ " else "✗ ") + testResult!!.second,
+                                fontSize = 11.sp,
+                                color = if (testResult!!.first) Primary
+                                else MaterialTheme.colorScheme.error
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "示例：硅基流动填 https://api.siliconflow.cn/v1 + Qwen/Qwen2.5-VL-7B-Instruct；" +
+                                "智谱填 https://open.bigmodel.cn/api/paas/v4 + glm-4v-flash；" +
+                                "本地 Ollama 填 http://127.0.0.1:11434/v1 + 视觉模型名。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = OnSurface.copy(alpha = 0.55f)
                         )
                     }
                 }
@@ -522,7 +613,15 @@ fun SettingsScreen(
                 onClick = {
                     AppConfig.setVlmModeId(context, modeId)
                     AppConfig.setApiProvider(context, apiProvider)
+                    AppConfig.setVlmBaseUrl(context, apiBaseUrl)
+                    AppConfig.setVlmModel(context, modelName)
                     AppConfig.setApiKey(context, apiKey)
+                    // v3.12.0：非 OFF 策略下配置不完整时立即提示，不让错误静默带到分析阶段
+                    if (mode != VlmMode.OFF) {
+                        VlmEndpoint.validate(apiKey, apiBaseUrl, modelName)?.let {
+                            testResult = false to it
+                        }
+                    }
                     thresholdPct.toIntOrNull()?.let {
                         AppConfig.setUncertainThreshold(context, it.coerceIn(0, 100) / 100f)
                     }
@@ -581,6 +680,6 @@ private fun appVersion(context: android.content.Context): String {
         val info = context.packageManager.getPackageInfo(context.packageName, 0)
         "v${info.versionName} (${info.versionCode})"
     } catch (e: Exception) {
-        "v3.11.5"
+        "v3.12.0"
     }
 }

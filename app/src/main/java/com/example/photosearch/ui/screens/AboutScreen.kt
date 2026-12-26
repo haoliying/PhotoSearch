@@ -159,6 +159,17 @@ private data class ReleaseInfo(
 
 private val RELEASES = listOf(
     ReleaseInfo(
+        "v3.12.0", "2026-12-26", "大模型自由配置 · 错误可见 · 一键测试连接",
+        listOf(
+            "修复「填入硅基流动的 Key 后分析时无法提示错误」：旧版后台把 AI 失败只写进 Logcat，界面只看到「AI错误:N」计数，看不到具体原因；鉴权失败 / 模型下线 / 地址错误时还会对几万张照片逐一重试",
+            "新增 VlmEndpoint 诊断层：HTTP 状态码与服务端返回消息提炼成中文说明（401 Key 无效、403 无权限或欠费、404 模型或地址不存在、429 限流、400 不支持图片等），网络异常给出中文排查方向；响应体限长读取，finally 断开连接",
+            "错误直达界面：后台分析把首条具体错误透传到首页错误提示条与通知栏，可一键跳转「设置 → 云端服务配置」；404/401/403 等配置类错误立即熔断本轮 AI 调用，连续失败 5 次降级为本地分析，不再空跑几万张",
+            "支持自由配置任意 OpenAI 兼容服务：设置页新增「自定义」服务商、可编辑的接口地址（Base URL）与模型名称，选预设自动填充、可随时覆盖；支持硅基流动换模型、OpenAI、Ollama、vLLM、One API 等，地址支持完整端点或 Base URL、本机 http",
+            "新增「测试连接」按钮：用与图片分析完全相同的地址 / 模型名 / Key 发一次极小请求，几秒内显示成功或具体错误原因，不必等启动分析",
+            "已知纯文本模型（如 deepseek-chat）给出明确换模型提示；新增 V317Eval 覆盖 URL 规范化、校验、错误诊断与熔断判定，历史 12 套评测全部复跑通过"
+        )
+    ),
+    ReleaseInfo(
         "v3.11.5", "2026-11-15", "修复严格档搜不到 · 匹配度口径统一",
         listOf(
             "修复用户反馈「设为严格档就检索不到，但查看图片有的是 90%，也查不到」：旧版存在三套互不相干的百分比 —— 详情页标签角标是原始识别置信度 90%，检索判定是压缩后的内部证据分 0.45+0.35×置信度（上限恰好 0.80），列表「综合匹配度」又是第三套口径",
@@ -318,6 +329,6 @@ private fun currentVersion(context: android.content.Context): String {
         val info = context.packageManager.getPackageInfo(context.packageName, 0)
         "v${info.versionName} (${info.versionCode})"
     } catch (e: Exception) {
-        "v3.11.5 (19)"
+        "v3.12.0 (20)"
     }
 }

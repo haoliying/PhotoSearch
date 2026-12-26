@@ -1,0 +1,272 @@
+package com.example.photosearch.ml
+
+/**
+ * v3.12.0：可自由配置的大模型接入端点与错误诊断（纯 Kotlin，无 Android 依赖）。
+ *
+ * 背景：v3.11.x 把服务商写死在 VisionLanguageAnalyzer.PROVIDERS 里，只能用固定的
+ * 接口地址和模型名；填入硅基流动的 Key 后，一旦模型下线、改名、地址不对或额度不足，
+ * 后台分析只把错误写进 Logcat，界面上既看不到错误也无法自行修改，只能盲试。
+ *
+ * 本模块提供：
+ *  - 内置预设 + 任意覆盖：接口地址与模型名均可在设置页修改，也支持「自定义」接入
+ *    任何 OpenAI 兼容服务（硅基流动 / 智谱 / 通义 / OpenAI / Ollama / vLLM 等）；
+ *  - 统一的 URL 规范化与配置校验；
+ *  - 把 HTTP 状态码与服务端响应提炼成可读的中文诊断，供设置页「测试连接」、
+ *    首页错误条、通知栏共用。
+ */
+object VlmEndpoint {
+
+    const val PROVIDER_CUSTOM = "custom"
+    const val MAX_ERROR_LENGTH = 320
+
+    data class Spec(
+        val id: String,
+        val displayName: String,
+        /** 完整的 chat/completions 请求地址。 */
+        val apiUrl: String,
+        /** 展示 / 编辑用的基础地址（不含 /chat/completions）。 */
+        val baseUrl: String,
+        val modelName: String,
+        val apiKeyUrl: String,
+        val freeInfo: String,
+        /** 已知纯文本模型：无法接收图片，需明确提示换视觉模型。 */
+        val textOnly: Boolean = false
+    )
+
+    val PRESETS: List<Spec> = listOf(
+        Spec(
+            id = "zhipu",
+            displayName = "智谱AI",
+            apiUrl = "https://open.bigmodel.cn/api/paas/v4/chat/completions",
+            baseUrl = "https://open.bigmodel.cn/api/paas/v4",
+            modelName = "glm-4v-flash",
+            apiKeyUrl = "https://open.bigmodel.cn/usercenter/apikeys",
+            freeInfo = "注册即送免费额度，glm-4v-flash 视觉模型；接口地址与模型名均可自行修改"
+        ),
+        Spec(
+            id = "dashscope",
+            displayName = "通义千问",
+            apiUrl = "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
+            baseUrl = "https://dashscope.aliyuncs.com/compatible-mode/v1",
+            modelName = "qwen-vl-plus",
+            apiKeyUrl = "https://dashscope.console.aliyun.com/apiKey",
+            freeInfo = "阿里云账号开通后有免费 token 额度；可换成 qwen-vl-max 等其他视觉模型"
+        ),
+        Spec(
+            id = "deepseek",
+            displayName = "DeepSeek（纯文本，不支持图片）",
+            apiUrl = "https://api.deepseek.com/chat/completions",
+            baseUrl = "https://api.deepseek.com",
+            modelName = "deepseek-chat",
+            apiKeyUrl = "https://platform.deepseek.com/api_keys",
+            freeInfo = "deepseek-chat 是纯文本模型，无法分析图片；请改用视觉模型或自定义其他服务",
+            textOnly = true
+        ),
+        Spec(
+            id = "siliconflow",
+            displayName = "硅基流动",
+            apiUrl = "https://api.siliconflow.cn/v1/chat/completions",
+            baseUrl = "https://api.siliconflow.cn/v1",
+            modelName = "Qwen/Qwen2-VL-7B-Instruct",
+            apiKeyUrl = "https://cloud.siliconflow.cn/account/ak",
+            freeInfo = "注册后有免费额度。模型名可在下方自行修改（如 Qwen/Qwen2.5-VL-7B-Instruct），以服务商控制台实际提供的视觉模型为准"
+        ),
+        Spec(
+            id = PROVIDER_CUSTOM,
+            displayName = "自定义（任意 OpenAI 兼容）",
+            apiUrl = "",
+            baseUrl = "",
+            modelName = "",
+            apiKeyUrl = "",
+            freeInfo = "填入服务商提供的接口地址（Base URL）与视觉模型名，例如 https://api.siliconflow.cn/v1 + Qwen/Qwen2.5-VL-7B-Instruct；也支持 OpenAI、Ollama、vLLM、One API 等"
+        )
+    )
+
+    /** 未知 providerId 兼容回退到第一个预设，避免旧配置崩溃。 */
+    fun preset(providerId: String): Spec =
+        PRESETS.find { it.id == providerId } ?: PRESETS.first()
+
+    /**
+     * 把用户填写的地址统一规范化为完整的 chat/completions 端点。
+     * 允许填 Base URL（https://api.siliconflow.cn/v1）或完整端点
+     * （https://api.siliconflow.cn/v1/chat/completions），也允许本机 http 服务。
+     * 非法地址返回 null，绝不静默拼成错地址。
+     */
+    fun normalizeApiUrl(raw: String?): String? {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isEmpty() || trimmed.any { it.isWhitespace() }) return null
+        if (trimmed.contains('?') || trimmed.contains('#')) return null
+
+        var s = trimmed
+        if (!s.contains("://")) {
+            val hostPart = s.substringBefore('/')
+            // 无协议时要求看起来像域名 / IP / localhost，避免把 not-a-url 当成合法主机
+            if (!hostPart.contains('.') && !hostPart.contains(':') &&
+                !hostPart.equals("localhost", ignoreCase = true)
+            ) return null
+            s = if (hostPart.startsWith("localhost:", ignoreCase = true) ||
+                hostPart.startsWith("127.0.0.1:", ignoreCase = true) ||
+                hostPart.startsWith("0.0.0.0:", ignoreCase = true)
+            ) "http://$s" else "https://$s"
+        }
+        s = s.trimEnd('/')
+        val scheme = s.substringBefore("://").lowercase()
+        if (scheme != "http" && scheme != "https") return null
+        val afterScheme = s.substringAfter("://")
+        val host = afterScheme.substringBefore('/')
+        if (host.isBlank() || host.contains('@')) return null
+        val path = afterScheme.substringAfter('/', "").trimEnd('/')
+
+        return if (path.equals("chat/completions", ignoreCase = true) ||
+            path.endsWith("/chat/completions", ignoreCase = true)
+        ) {
+            "$scheme://$host/${path.trimEnd('/')}"
+        } else {
+            val base = if (path.isEmpty()) "$scheme://$host" else "$scheme://$host/$path"
+            "$base/chat/completions"
+        }
+    }
+
+    /** 把地址显示为可编辑的 Base URL（去掉末尾 /chat/completions 与斜杠）。 */
+    fun displayBaseUrl(raw: String?): String {
+        val normalized = normalizeApiUrl(raw) ?: return raw?.trim().orEmpty()
+        return normalized.removeSuffix("/chat/completions").trimEnd('/')
+    }
+
+    /**
+     * 解析本次请求实际使用的端点：
+     *  - 内置预设：地址 / 模型名可被用户覆盖，空覆盖则用预设值；
+     *  - 自定义：完全使用用户填写的地址与模型名。
+     */
+    fun resolve(baseUrlOverride: String?, modelOverride: String?, providerId: String): Spec {
+        val preset = preset(providerId)
+        if (providerId == PROVIDER_CUSTOM) {
+            val url = normalizeApiUrl(baseUrlOverride).orEmpty()
+            return preset.copy(
+                apiUrl = url,
+                baseUrl = displayBaseUrl(url),
+                modelName = modelOverride?.trim().orEmpty()
+            )
+        }
+        val url = normalizeApiUrl(baseUrlOverride) ?: preset.apiUrl
+        val model = modelOverride?.trim().orEmpty().ifBlank { preset.modelName }
+        return preset.copy(
+            apiUrl = url,
+            baseUrl = displayBaseUrl(url),
+            modelName = model
+        )
+    }
+
+    /** 配置完整性校验；返回 null 表示通过，否则返回可直接展示给用户的中文原因。 */
+    fun validate(apiKey: String?, apiUrl: String?, modelName: String?): String? {
+        if (apiKey.isNullOrBlank()) {
+            return "API Key 未配置：请在「设置 → 云端服务配置」填入服务商的 API Key"
+        }
+        if (normalizeApiUrl(apiUrl) == null) {
+            return "接口地址不正确：请填 http(s) 开头的 OpenAI 兼容地址，例如 https://api.siliconflow.cn/v1"
+        }
+        if (modelName.isNullOrBlank()) {
+            return "模型名未配置：请填服务商支持的视觉模型名称，例如 Qwen/Qwen2.5-VL-7B-Instruct"
+        }
+        return null
+    }
+
+    /** 把 HTTP 错误码与响应体提炼成可读中文诊断，保留关键服务器消息（限长）。 */
+    fun formatHttpError(code: Int, body: String?): String {
+        val hint = when (code) {
+            400 -> "请求参数或模型不被接受"
+            401 -> "API Key 无效或已过期"
+            403 -> "无权限使用该模型，或账户欠费 / 未实名"
+            404 -> "接口地址或模型名不存在"
+            413 -> "图片过大，服务端拒绝"
+            429 -> "请求过于频繁或免费额度已用尽"
+            in 500..599 -> "服务端暂不可用"
+            else -> "接口返回错误"
+        }
+        val detail = extractServerMessage(body)
+        val extra = if (code == 400 && looksLikeVisionUnsupported(detail)) {
+            "（该模型可能不支持图片，请换成视觉模型）"
+        } else ""
+        val text = "$hint（HTTP $code）$extra" + if (detail.isNotBlank()) "：$detail" else ""
+        return text.take(MAX_ERROR_LENGTH)
+    }
+
+    /** 从 JSON / 纯文本响应体中提取短消息，压缩空白，避免把整页 HTML 塞进界面。 */
+    fun extractServerMessage(body: String?): String {
+        if (body.isNullOrBlank()) return ""
+        val messageRegex = Regex("\"message\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"")
+        val errorRegex = Regex("\"error\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"")
+        val raw = messageRegex.find(body)?.groupValues?.get(1)
+            ?: errorRegex.find(body)?.groupValues?.get(1)
+            ?: body
+        val unescaped = raw
+            .replace("\\\"", "\"")
+            .replace("\\n", " ")
+            .replace("\\r", " ")
+            .replace("\\t", " ")
+            .replace("\\\\", "\\")
+        return unescaped
+            .replace(Regex("<[^>]+>"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .take(200)
+    }
+
+    private fun looksLikeVisionUnsupported(message: String): Boolean {
+        val m = message.lowercase()
+        return m.contains("vision") || m.contains("image") || m.contains("multimodal") ||
+            m.contains("不支持图片") || m.contains("不支持图像") || m.contains("does not support")
+    }
+
+    /** 把网络 / 解析异常转换成用户能看懂的中文原因。 */
+    fun formatException(e: Throwable): String {
+        val name = e.javaClass.simpleName
+        val text = when {
+            name.contains("SocketTimeout") -> "连接超时：检查网络，或接口地址是否可访问"
+            name.contains("UnknownHost") -> "无法解析域名：检查接口地址是否拼写正确"
+            name.contains("ConnectException") -> "连接被拒绝：接口地址或端口不正确"
+            name.contains("SSL") || name.contains("CertPath") -> "HTTPS 证书校验失败"
+            name.contains("SocketException") -> "网络连接中断"
+            name.contains("JSONException") -> "服务返回内容不是 JSON，请确认填的是 chat/completions 接口"
+            else -> "请求失败：${e.message ?: name}"
+        }
+        return text.take(MAX_ERROR_LENGTH)
+    }
+
+    /**
+     * 是否为「配置 / 鉴权类」致命错误：这类错误重试再多次也不会成功，
+     * 应立即熔断本轮 AI 调用并提示用户改配置，而不是对几万张照片逐一报错。
+     */
+    fun isFatalConfigError(error: String?): Boolean {
+        if (error.isNullOrBlank()) return false
+        return listOf(
+            "401", "403", "404", "API Key 无效", "无权限", "模型名不存在",
+            "不支持图片", "纯文本模型", "接口地址不正确", "模型名未配置"
+        ).any { error.contains(it, ignoreCase = true) }
+    }
+
+    /** 已知纯文本模型（不含视觉输入能力），用于给出明确提示而不是发一次必败的请求。 */
+    fun isTextOnlyModel(model: String?, providerId: String = ""): Boolean {
+        val p = if (providerId.isBlank()) null else preset(providerId)
+        // 用户显式改过模型名时，以模型名为准，不再沿用预设的纯文本标记
+        if (p != null && p.textOnly && model?.trim() == p.modelName) return true
+        val m = model?.trim()?.lowercase().orEmpty()
+        if (m.isEmpty()) return false
+        return listOf(
+            "deepseek-chat", "deepseek-reasoner", "gpt-3.5", "text-embedding",
+            "qwen-max", "qwen-plus", "qwen-turbo", "glm-4-plus", "glm-4-flash"
+        ).any { m == it || m.startsWith("$it-") }
+    }
+
+    /** 给错误提示追加「去哪改」的引导，长度受限，可直接放通知栏。 */
+    fun withConfigHint(error: String?): String {
+        if (error.isNullOrBlank()) return ""
+        return "$error · 请在「设置 → 云端服务配置」检查并测试连接".take(MAX_ERROR_LENGTH + 40)
+    }
+
+    /** 记录分析期错误：保留第一条错误，避免被后续重复的相同错误刷掉或覆盖。 */
+    fun firstError(existing: String?, incoming: String?): String? {
+        if (incoming.isNullOrBlank()) return existing
+        return existing ?: incoming.take(MAX_ERROR_LENGTH)
+    }
+}

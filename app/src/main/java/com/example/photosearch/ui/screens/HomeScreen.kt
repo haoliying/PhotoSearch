@@ -127,12 +127,15 @@ fun HomeScreen(
     onContinueAnalysis: () -> Unit = {},
     // v3.11.4：搜索准确度与本次检索每张结果的综合匹配度（列表视图展示）
     matchAccuracy: Int = MatchAccuracy.DEFAULT_PERCENT,
-    matchPercents: Map<Long, Int> = emptyMap()
+    matchPercents: Map<Long, Int> = emptyMap(),
+    // v3.12.0：大模型分析失败的具体原因
+    vlmLastError: String? = null
 ) {
     var showSearch by rememberSaveable { mutableStateOf(false) }
     var showFilters by rememberSaveable { mutableStateOf(false) }
     var listMode by rememberSaveable { mutableStateOf(false) }
     var showOverflow by remember { mutableStateOf(false) }
+    var dismissedVlmError by remember { mutableStateOf<String?>(null) }
 
     val hasQuery = searchQuery.isNotBlank()
     val hasConditions = hasQuery || filterSummary != null
@@ -343,6 +346,32 @@ fun HomeScreen(
                     onClearFilters = onClearFilters,
                     onClose = { showFilters = false }
                 )
+            }
+
+            // ---------- v3.12.0：大模型出错直接提示原因，并引导到自定义配置 ----------
+            if (!selectionMode && vlmLastError != null && vlmLastError != dismissedVlmError) {
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                        Text(
+                            "大模型分析出错：$vlmLastError",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(
+                                onClick = { dismissedVlmError = vlmLastError },
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                            ) { Text("知道了", fontSize = 11.sp) }
+                            TextButton(
+                                onClick = onSettingsClick,
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                            ) { Text("去检查配置", fontSize = 11.sp) }
+                        }
+                    }
+                }
             }
 
             // ---------- 分析状态：细条，完成即隐藏 ----------
