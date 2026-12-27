@@ -17,6 +17,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
 import java.net.URL
 
 /**
@@ -29,8 +30,7 @@ import java.net.URL
 class VisionLanguageAnalyzer(private val context: Context) {
 
     companion object {
-        // v3.12.1：超时统一由 VlmEndpoint 给出，测试连接最长 20 秒必定返回
-        private const val MAX_IMAGE_SIZE = 1024
+        // v3.12.3：分析图片最长边按模型类型自适应（普通 1024 / 推理型 768），见 VlmEndpoint
         private const val JPEG_QUALITY = 80
         private const val MAX_RESPONSE_BYTES = 128 * 1024
 
@@ -92,7 +92,7 @@ class VisionLanguageAnalyzer(private val context: Context) {
             }
 
             try {
-                val bitmap = loadAndResizeBitmap(uri)
+                val bitmap = loadAndResizeBitmap(uri, VlmEndpoint.analyzeImageMaxSide(spec.modelName))
                     ?: return@withContext VlmResult("", emptyList(), false, "无法加载图片")
                 val base64Image = try {
                     val normalized = ensureMinImageSize(bitmap)
@@ -269,8 +269,10 @@ class VisionLanguageAnalyzer(private val context: Context) {
                 )
             }))
         }
+        val readMs = VlmEndpoint.analyzeReadTimeoutMs(spec.modelName)
         return try {
-            var response = post(spec.apiUrl, apiKey, requestBody)
+            var response = post(spec.apiUrl, apiKey, requestBody,
+                VlmEndpoint.ANALYZE_CONNECT_TIMEOUT_MS, readMs)
             // 推理服务可能只认 max_completion_tokens，自动适配一次
             if (response.code == 400 && needsMaxCompletionTokens(response.body)) {
                 requestBody.remove("max_tokens")
@@ -278,7 +280,8 @@ class VisionLanguageAnalyzer(private val context: Context) {
                     "max_completion_tokens",
                     VlmEndpoint.tokenBudget(spec.modelName, forTest = false)
                 )
-                response = post(spec.apiUrl, apiKey, requestBody)
+                response = post(spec.apiUrl, apiKey, requestBody,
+                    VlmEndpoint.ANALYZE_CONNECT_TIMEOUT_MS, readMs)
             }
             if (response.code != 200) {
                 VlmResult(
@@ -310,11 +313,17 @@ class VisionLanguageAnalyzer(private val context: Context) {
             setRequestProperty("Content-Type", "application/json")
             setRequestProperty("Authorization", "Bearer $apiKey")
         }
+        var requestSent = false
         try {
             connection.outputStream.use { it.write(requestBody.toString().toByteArray(Charsets.UTF_8)) }
+            requestSent = true
             val code = connection.responseCode
             val stream = if (code == 200) connection.inputStream else connection.errorStream
             return HttpReply(code, readLimited(stream, MAX_RESPONSE_BYTES))
+        } catch (e: SocketTimeoutException) {
+            // v3.12.3：请求已发出后的等待 / 读取超时并非「连不上」，单独归类给出可操作提示
+            if (requestSent) throw VlmEndpoint.ReadTimeoutException(readMs, e)
+            throw e
         } finally {
             try { connection.disconnect() } catch (_: Exception) { }
         }
@@ -497,7 +506,7 @@ class VisionLanguageAnalyzer(private val context: Context) {
         return keywords.toList()
     }
 
-    private fun loadAndResizeBitmap(uri: Uri): Bitmap? {
+    private fun loadAndResizeBitmap(uri: Uri, maxSize: Int): Bitmap? {
         return try {
             val bitmap = context.contentResolver.openInputStream(uri)?.use { inputStream ->
                 val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -505,7 +514,7 @@ class VisionLanguageAnalyzer(private val context: Context) {
                 inputStream.close()
 
                 val sampleSize = calculateSampleSize(
-                    options.outWidth, options.outHeight, MAX_IMAGE_SIZE
+                    options.outWidth, options.outHeight, maxSize
                 )
 
                 context.contentResolver.openInputStream(uri)?.use { stream ->

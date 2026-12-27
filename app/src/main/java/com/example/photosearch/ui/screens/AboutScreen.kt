@@ -159,6 +159,15 @@ private data class ReleaseInfo(
 
 private val RELEASES = listOf(
     ReleaseInfo(
+        "v3.12.3", "2026-12-27", "修复测试成功但重新分析提示连接超时 · 区分连接/响应超时",
+        listOf(
+            "修复「设置页测试连接成功，但照片详情页点重新分析提示连接超时」：测试只发 112×112 小图且只回 OK，真实分析要送最长边 1024 的图片并输出完整中文 JSON，思考型 Qwen3-VL 容易超过 45 秒读取超时",
+            "区分两类超时：请求未发出即超时才报「连接超时」；请求已发出后等待超时改报「响应超时」，显示具体秒数并给出换非思考型模型等建议，不再误导去查网络",
+            "按模型自适应分析负载：推理 / 思考型模型分析图最长边收敛到 768、读超时放宽到 75 秒；普通模型保持 1024 / 45 秒，兼顾速度与识别质量",
+            "单张重分析即使云端超时也照常保存端侧识别结果；新增 V320Eval 35 项，全部 16 套离线评测通过，RecallEval F1=0.933 未回归"
+        )
+    ),
+    ReleaseInfo(
         "v3.12.2", "2026-12-27", "修复 Qwen3-VL 图片尺寸过小 HTTP 400 · 极小图保护",
         listOf(
             "修复「请求参数或模型不被接受(HTTP 400): height(8) or width(8) must be larger than 28 for Qwen3 VL models」：v3.12.1 测试连接内置 8×8 JPEG，而 Qwen3-VL 要求宽高都大于 28，必然被拒绝",
@@ -350,6 +359,6 @@ private fun currentVersion(context: android.content.Context): String {
         val info = context.packageManager.getPackageInfo(context.packageName, 0)
         "v${info.versionName} (${info.versionCode})"
     } catch (e: Exception) {
-        "v3.12.2 (22)"
+        "v3.12.3 (23)"
     }
 }

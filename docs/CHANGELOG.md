@@ -7,8 +7,8 @@
 
 | 项目 | 值 |
 | --- | --- |
-| 版本名 | 3.12.2 |
-| versionCode | 22 |
+| 版本名 | 3.12.3 |
+| versionCode | 23 |
 | 发布日期 | 2026-12-27 |
 | 包名 | `com.example.photosearch` |
 | 最低 Android | API 26（Android 8.0） |
@@ -19,6 +19,7 @@
 
 | 版本 | 日期 | 主题 | 详细文档 |
 | --- | --- | --- | --- |
+| v3.12.3 | 2026-12-27 | 修复测试成功但重新分析超时 · 区分连接/响应超时与负载自适应 | [CHANGELOG_v3.12.3.md](CHANGELOG_v3.12.3.md) |
 | v3.12.2 | 2026-12-27 | 修复 Qwen3-VL 图片尺寸过小 HTTP 400 · 极小图保护 | [CHANGELOG_v3.12.2.md](CHANGELOG_v3.12.2.md) |
 | v3.12.1 | 2026-12-27 | 测试连接不再卡住 · 换模型后生效 · 兼容各种 VL 模型 | [CHANGELOG_v3.12.1.md](CHANGELOG_v3.12.1.md) |
 | v3.12.0 | 2026-12-26 | 大模型自由配置 · 错误可见 · 一键测试连接 | [CHANGELOG_v3.12.0.md](CHANGELOG_v3.12.0.md) |
@@ -37,6 +38,19 @@
 | v3.5.1 | 2026-11-07 | 修复相册照片不可见 | — |
 | v3.5.0 | 2026-11-07 | 搜索准确度修复、首个签名发行版 | [SEARCH_ACCURACY.md](SEARCH_ACCURACY.md) |
 | v3.1 及更早 | 初始版本 | 相册扫描、本地标签、VLM 描述、自然语言检索 | — |
+
+---
+
+## v3.12.3 · 修复测试成功但重新分析提示连接超时
+
+**解决的问题**：用户反馈「照片详情页点重新分析，提示连接超时；但设置页测试连接可以成功」。
+
+**根因**：测试连接只发 112×112 小图、期望回复 `OK`、15 秒读超时；真实分析要送最长边 1024 的图片并要求输出完整中文 JSON（思考型模型预算 4096 token），45 秒内可能返回不了。而 `formatException()` 把 `SocketTimeoutException` 一律报成「连接超时」，把「服务端处理慢」误报成「网络连不上」。
+
+**改动**：
+- `ml/VlmEndpoint.kt`：新增 `ReadTimeoutException` 区分连接超时与响应超时，响应超时给出可操作提示；新增按模型自适应的 `analyzeReadTimeoutMs()`（推理型 75 秒 / 普通 45 秒）与 `analyzeImageMaxSide()`（推理型 768 / 普通 1024）。
+- `ml/VisionLanguageAnalyzer.kt`：`post()` 区分两类超时；`analyzePhoto()` 与 `analyzeWithOpenAICompatible()` 按模型采用自适应图片尺寸与读超时。
+- 新增 `tools/V320Eval.kt`（35 项），全部 16 套离线评测通过，`RecallEval F1=0.933` 未回归（详见 [CHANGELOG_v3.12.3.md](CHANGELOG_v3.12.3.md)）。
 
 ---
 

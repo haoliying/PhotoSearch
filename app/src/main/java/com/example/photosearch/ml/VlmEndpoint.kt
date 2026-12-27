@@ -28,6 +28,22 @@ object VlmEndpoint {
     const val TEST_PROMPT = "请只回复 OK"
 
     /**
+     * v3.12.3：区分「等待服务端返回」超时与「建立连接」超时。
+     * 测试连接成功但分析超时，说明网络与鉴权正常，只是完整分析负载更大；
+     * 若一律叫「连接超时」会误导用户去查网络。
+     */
+    class ReadTimeoutException(val timeoutMs: Int, cause: Throwable? = null) :
+        Exception("${timeoutMs / 1000} 秒", cause)
+
+    /** 推理 / 思考型模型单次分析给更宽松的读超时（普通模型维持 45 秒）。 */
+    fun analyzeReadTimeoutMs(model: String?): Int =
+        if (isReasoningModel(model)) 75_000 else ANALYZE_READ_TIMEOUT_MS
+
+    /** 推理 / 思考型模型视觉 token 开销更大，分析图最长边收敛到 768（普通模型 1024）。 */
+    fun analyzeImageMaxSide(model: String?): Int =
+        if (isReasoningModel(model)) 768 else 1024
+
+    /**
      * v3.12.2：测试连接 / 极小图保护的最小边长。
      * Qwen3-VL 明确要求高度和宽度都大于 28；112 同时是 28、16、14 的倍数，
      * 兼容 Qwen3-VL / Qwen2-VL / InternVL / LLaVA 等主流 VLM 的最小尺寸与 patch 对齐要求。
@@ -293,6 +309,10 @@ object VlmEndpoint {
     fun formatException(e: Throwable): String {
         val name = e.javaClass.simpleName
         val text = when {
+            name.contains("ReadTimeout") ->
+                "响应超时（${e.message ?: "服务端未在规定时间内返回"}）：服务端未在规定时间内返回完整结果。" +
+                    "若「测试连接」成功但分析超时，常见原因是图片较大或推理/思考型模型较慢，" +
+                    "可稍后重试或换用非思考型视觉模型（如 Qwen/Qwen2.5-VL-7B-Instruct、glm-4v-flash）"
             name.contains("SocketTimeout") -> "连接超时：检查网络，或接口地址是否可访问"
             name.contains("UnknownHost") -> "无法解析域名：检查接口地址是否拼写正确"
             name.contains("ConnectException") -> "连接被拒绝：接口地址或端口不正确"
