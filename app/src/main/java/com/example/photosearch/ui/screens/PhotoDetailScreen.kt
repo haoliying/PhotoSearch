@@ -1,5 +1,6 @@
 package com.example.photosearch.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -51,18 +52,18 @@ fun PhotoDetailScreen(
             TopAppBar(
                 title = {
                     Column {
-                        Text("照片详情", color = Color.White, style = MaterialTheme.typography.titleMedium)
-                        Text("右滑可返回上一级", color = Color.White.copy(alpha = 0.7f), fontSize = 10.sp)
+                        Text("照片详情", color = OnPrimary, style = MaterialTheme.typography.titleMedium)
+                        Text("右滑可返回上一级", color = OnPrimary.copy(alpha = 0.72f), fontSize = 10.sp)
                     }
                 },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.Default.ArrowBack, "返回", tint = Color.White)
+                        Icon(Icons.Default.ArrowBack, "返回", tint = OnPrimary)
                     }
                 },
                 actions = {
                     IconButton(onClick = onShare) {
-                        Icon(Icons.Default.Share, "分享", tint = Color.White)
+                        Icon(Icons.Default.Share, "分享", tint = OnPrimary)
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Primary)
@@ -91,8 +92,10 @@ fun PhotoDetailScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp),
-                shape = RoundedCornerShape(12.dp),
-                colors = CardDefaults.cardColors(containerColor = Surface)
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(containerColor = Surface),
+                border = BorderStroke(1.dp, Divider),
+                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Text(
@@ -180,9 +183,10 @@ fun PhotoDetailScreen(
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 exifTags.forEach { tag ->
-                                    Surface(shape = RoundedCornerShape(12.dp),
-                                        color = Primary.copy(alpha = 0.10f)) {
-                                        Text(tag, fontSize = 11.sp, color = Primary,
+                                    Surface(shape = RoundedCornerShape(10.dp),
+                                        color = ChipBackground,
+                                        border = BorderStroke(1.dp, Divider)) {
+                                        Text(tag, fontSize = 11.sp, color = ChipText,
                                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
                                     }
                                 }
@@ -275,7 +279,7 @@ fun PhotoDetailScreen(
                                 ) {
                                     LabelTranslator.toChineseLabels(metadata.vlmKeywords).forEach { kw ->
                                         Surface(
-                                            shape = RoundedCornerShape(12.dp),
+                                            shape = RoundedCornerShape(14.dp),
                                             color = Primary.copy(alpha = 0.1f)
                                         ) {
                                             Text(
@@ -409,8 +413,8 @@ fun PhotoDetailScreen(
                     Button(
                         onClick = onShare,
                         modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColors(containerColor = Primary),
-                        shape = RoundedCornerShape(8.dp)
+                        colors = ButtonDefaults.buttonColors(containerColor = Primary, contentColor = OnPrimary),
+                        shape = RoundedCornerShape(10.dp)
                     ) {
                         Icon(Icons.Default.Share, null)
                         Spacer(modifier = Modifier.width(8.dp))
@@ -422,7 +426,7 @@ fun PhotoDetailScreen(
                         onClick = onReanalyze,
                         modifier = Modifier.fillMaxWidth(),
                         enabled = !isReanalyzing,
-                        shape = RoundedCornerShape(8.dp)
+                        shape = RoundedCornerShape(10.dp)
                     ) {
                         if (isReanalyzing) {
                             CircularProgressIndicator(

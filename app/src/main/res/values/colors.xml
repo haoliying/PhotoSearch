@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="ic_launcher_background">#1976D2</color>
+    <!-- 品牌深墨底：专业影像工具视觉基调 -->
+    <color name="ic_launcher_background">#121B25</color>
+    <color name="status_bar_color">#16202B</color>
+    <color name="navigation_bar_color">#F4F3F0</color>
 </resources>

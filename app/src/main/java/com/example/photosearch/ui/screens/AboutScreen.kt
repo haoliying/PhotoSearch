@@ -1,5 +1,7 @@
 package com.example.photosearch.ui.screens
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -14,8 +16,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -32,10 +36,10 @@ fun AboutScreen(onBack: () -> Unit) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("版本说明", color = Color.White) },
+                title = { Text("版本说明", color = OnPrimary) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.Default.ArrowBack, "返回", tint = Color.White)
+                        Icon(Icons.Default.ArrowBack, "返回", tint = OnPrimary)
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Primary)
@@ -54,15 +58,27 @@ fun AboutScreen(onBack: () -> Unit) {
             // 当前版本
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
-                colors = CardDefaults.cardColors(containerColor = Surface)
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(containerColor = Surface),
+                border = BorderStroke(1.dp, Divider),
+                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
             ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text("智能相册搜索", style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold, color = OnSurface)
-                    Spacer(Modifier.height(6.dp))
-                    Text("当前版本  $version", fontSize = 14.sp, color = Primary,
-                        fontWeight = FontWeight.Medium)
+                Row(modifier = Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Image(
+                        painter = painterResource(com.example.photosearch.R.mipmap.ic_launcher),
+                        contentDescription = null,
+                        modifier = Modifier.size(52.dp).clip(RoundedCornerShape(14.dp))
+                    )
+                    Spacer(Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("智能相册搜索", style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold, color = OnBackground)
+                        Spacer(Modifier.height(4.dp))
+                        Text("当前版本  $version", fontSize = 13.sp, color = Accent,
+                            fontWeight = FontWeight.Medium)
+                    }
+                }
+                Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 0.dp).padding(bottom = 18.dp)) {
                     Spacer(Modifier.height(8.dp))
                     Text(
                         "本地离线图像识别 + 可选云端 AI 描述，支持按内容、时间、地点进行自然语言检索。" +
@@ -73,7 +89,7 @@ fun AboutScreen(onBack: () -> Unit) {
             }
 
             Text("版本历史", style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold, color = OnSurface)
+                fontWeight = FontWeight.SemiBold, color = OnBackground)
 
             RELEASES.forEach { release ->
                 ReleaseCard(
@@ -87,7 +103,7 @@ fun AboutScreen(onBack: () -> Unit) {
 
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(14.dp),
                 colors = CardDefaults.cardColors(containerColor = ChipBackground)
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
@@ -115,8 +131,10 @@ private fun ReleaseCard(
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = Surface)
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = Surface),
+        border = BorderStroke(1.dp, Divider),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
             Row(
@@ -158,6 +176,15 @@ private data class ReleaseInfo(
 )
 
 private val RELEASES = listOf(
+    ReleaseInfo(
+        "v3.15.0", "2026-12-27", "专业视觉体系 · 启动图标与界面全面焕新",
+        listOf(
+            "启动图标重做：深墨径向底 + 香槟金/象牙白取景框、镜头与放大镜几何组合，移除旧版蓝绿渐变与「V3.2」角标；提供自适应矢量前景与各密度图标 / 圆形图标",
+            "主题色板由默认蓝绿升级为「深墨蓝黑 + 香槟金 + 暖瓷白」：状态栏、顶栏、主按钮、进度条、选中态与细分隔线形成统一专业影像工具观感",
+            "卡片细描边替代重阴影，Chip / 按钮 / 输入框圆角与排版层级统一；关于页顶部展示新品牌徽标",
+            "仅调整视觉资源与主题样式，检索 / 分析 / 大模型 / 后台守护功能与性能完全不变；覆盖安装即可，无需重新分析"
+        )
+    ),
     ReleaseInfo(
         "v3.14.0", "2026-12-27", "修复单字搜索搜不到 · 独立中文单字查询全面生效",
         listOf(
@@ -401,6 +428,6 @@ private fun currentVersion(context: android.content.Context): String {
         val info = context.packageManager.getPackageInfo(context.packageName, 0)
         "v${info.versionName} (${info.versionCode})"
     } catch (e: Exception) {
-        "v3.14.0 (28)"
+        "v3.15.0 (29)"
     }
 }

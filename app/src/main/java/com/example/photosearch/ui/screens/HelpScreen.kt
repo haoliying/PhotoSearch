@@ -1,5 +1,6 @@
 package com.example.photosearch.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -43,10 +44,10 @@ fun HelpScreen(onBack: () -> Unit) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("操作手册", color = Color.White) },
+                title = { Text("操作手册", color = OnPrimary) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.Default.ArrowBack, "返回", tint = Color.White)
+                        Icon(Icons.Default.ArrowBack, "返回", tint = OnPrimary)
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Primary)
@@ -87,7 +88,9 @@ fun HelpScreen(onBack: () -> Unit) {
             if (sections.isEmpty()) {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = Surface)
+                    colors = CardDefaults.cardColors(containerColor = Surface),
+                    border = BorderStroke(1.dp, Divider),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
                 ) {
                     Text(
                         "没有找到「$query」相关内容，试试「分析」「时间」「地点」「EXIF」。",
@@ -118,8 +121,10 @@ private fun HelpSectionCard(
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = Surface)
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = Surface),
+        border = BorderStroke(1.dp, Divider),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
             Row(
@@ -424,6 +429,15 @@ private val SECTIONS = listOf(
             "v3.14.0 修复：仅当整段内容（剥离时间、地点与停用词后）恰好是一个实词汉字时，把它作为完整查询词放行，并同步放行全文索引打分、排除条件（「不要牙」）与大模型意图解析中的单字；「有牙的照片」「2023年 牙」等口语写法同样支持。",
             "精确率保护：长查询仍只生成 2~4 gram，绝不拆出单字；「年 / 月 / 日 / 在 / 于 / 拍」等时间地点残留字与英文 1~2 字母仍被拒绝。因此搜「牙」能命中「牙齿 / 牙膏」，搜「牙齿」不会误召回「牙膏」。",
             "覆盖安装即可，不改写已保存的分析结果，无需重新分析。25000 张照片单字查询仍为秒级（离线基准 272ms）。"
+        )
+    ),
+    HelpSection(
+        "visual_refresh_v3150", "二十四、图标与界面焕新（v3.15.0）",
+        listOf(
+            "启动图标：改为深墨底 + 取景框 / 镜头 / 放大镜极简几何，香槟金与象牙白点缀，去掉旧版蓝绿渐变与角标水印；支持Android 8.0+ 自适应图标与圆形图标。",
+            "界面配色：由默认 Material 蓝绿改为「深墨蓝黑 + 香槟金 + 暖瓷白」专业影像风格，顶栏、状态栏、主按钮、进度条与选中态统一。",
+            "组件细节：卡片使用 1dp 细描边替代厚重阴影，圆角、字号与字重层级更克制；关于页展示新品牌徽标。",
+            "本次仅涉及视觉资源与样式，所有搜索、分析、时间地点筛选、后台守护与大模型配置逻辑均未改动；覆盖安装即可，无需重新分析照片。"
         )
     )
 )

@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 细装饰环 -->
+    <path
+        android:pathData="M54,9 A45,45 0 1,0 54,99 A45,45 0 1,0 54,9"
+        android:strokeColor="#D8BC8E"
+        android:strokeWidth="0.6"
+        android:strokeAlpha="0.16" />
+    <!-- 取景框四角 -->
+    <path
+        android:pathData="M22,34 L22,22 L34,22 M74,22 L86,22 L86,34 M22,74 L22,86 L34,86 M74,86 L86,86 L86,74"
+        android:strokeColor="#F4F1EA"
+        android:strokeWidth="3.1"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <!-- 镜头外环 -->
+    <path
+        android:pathData="M54,37 A17,17 0 1,0 54,71 A17,17 0 1,0 54,37"
+        android:strokeColor="#F4F1EA"
+        android:strokeWidth="3.0" />
+    <!-- 镜头内环 -->
+    <path
+        android:pathData="M54,40.8 A13.2,13.2 0 1,0 54,67.2 A13.2,13.2 0 1,0 54,40.8"
+        android:strokeColor="#D8BC8E"
+        android:strokeWidth="1.3"
+        android:strokeAlpha="0.9" />
+    <!-- 放大镜手柄 -->
+    <path
+        android:pathData="M65.5,65.5 L75.5,75.5"
+        android:strokeColor="#D8BC8E"
+        android:strokeWidth="4.2"
+        android:strokeLineCap="round" />
+    <!-- 对焦中心 -->
+    <path
+        android:pathData="M54,50.9 A3.1,3.1 0 1,0 54,57.1 A3.1,3.1 0 1,0 54,50.9"
+        android:fillColor="#D8BC8E" />
+    <!-- 右上状态点 -->
+    <path
+        android:pathData="M77,27 A2,2 0 1,0 77,31 A2,2 0 1,0 77,27"
+        android:fillColor="#D8BC8E"
+        android:fillAlpha="0.92" />
+</vector>

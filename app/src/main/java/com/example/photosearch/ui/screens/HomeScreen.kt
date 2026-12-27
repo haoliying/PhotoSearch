@@ -1,6 +1,7 @@
 package com.example.photosearch.ui.screens
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
@@ -145,15 +146,15 @@ fun HomeScreen(
         topBar = {
             if (selectionMode) {
                 TopAppBar(
-                    title = { Text("已选择 ${selectedIds.size} 张", color = Color.White) },
+                    title = { Text("已选择 ${selectedIds.size} 张", color = OnPrimary) },
                     navigationIcon = {
                         IconButton(onClick = onExitSelection) {
-                            Icon(Icons.Default.Close, "取消多选", tint = Color.White)
+                            Icon(Icons.Default.Close, "取消多选", tint = OnPrimary)
                         }
                     },
                     actions = {
                         IconButton(onClick = onSelectAll) {
-                            Icon(Icons.Default.SelectAll, "全选", tint = Color.White)
+                            Icon(Icons.Default.SelectAll, "全选", tint = OnPrimary)
                         }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = Primary)
@@ -162,7 +163,14 @@ fun HomeScreen(
                 TopAppBar(
                     title = {
                         Column {
-                            Text("智能相册搜索", color = Color.White, style = MaterialTheme.typography.titleMedium)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.PhotoCamera, null, tint = AccentLight,
+                                    modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("智能相册搜索", color = OnPrimary,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold)
+                            }
                             if (!isLoading) {
                                 Text(
                                     when {
@@ -170,7 +178,7 @@ fun HomeScreen(
                                         hasConditions -> "$searchResultCount 张结果 · 准确度 $matchAccuracy%"
                                         else -> "共 ${photos.size} 张照片"
                                     },
-                                    color = Color.White.copy(alpha = 0.75f),
+                                    color = OnPrimary.copy(alpha = 0.72f),
                                     fontSize = 11.sp
                                 )
                             }
@@ -181,25 +189,25 @@ fun HomeScreen(
                         IconButton(onClick = { showSearch = !showSearch; showFilters = false }) {
                             Icon(
                                 if (showSearch) Icons.Default.Close else Icons.Default.Search,
-                                "搜索", tint = if (hasQuery) Secondary else Color.White
+                                "搜索", tint = if (hasQuery) AccentLight else Color.White
                             )
                         }
                         IconButton(onClick = { showFilters = !showFilters; showSearch = false }) {
                             Icon(
                                 Icons.Default.Tune, "时间与地点筛选",
-                                tint = if (filterSummary != null) Secondary else Color.White
+                                tint = if (filterSummary != null) AccentLight else Color.White
                             )
                         }
                         IconButton(onClick = { listMode = !listMode }) {
                             Icon(
                                 if (listMode) Icons.Default.Apps else Icons.Default.List,
                                 if (listMode) "切换为缩略图" else "切换为列表",
-                                tint = Color.White
+                                tint = OnPrimary
                             )
                         }
                         Box {
                             IconButton(onClick = { showOverflow = true }) {
-                                Icon(Icons.Default.MoreVert, "更多", tint = Color.White)
+                                Icon(Icons.Default.MoreVert, "更多", tint = OnPrimary)
                             }
                             DropdownMenu(
                                 expanded = showOverflow,
@@ -271,16 +279,16 @@ fun HomeScreen(
                                 onClick = onBatchReanalyze,
                                 enabled = !batchReanalyzing,
                                 modifier = Modifier.weight(1f),
-                                colors = ButtonDefaults.buttonColors(containerColor = Primary),
-                                shape = RoundedCornerShape(8.dp)
+                                colors = ButtonDefaults.buttonColors(containerColor = Primary, contentColor = OnPrimary),
+                                shape = RoundedCornerShape(10.dp)
                             ) { Text("重新分析") }
                             if (vlmEnabled) {
                                 Button(
                                     onClick = onAnalyzeSelectedWithVlm,
                                     enabled = !batchReanalyzing,
                                     modifier = Modifier.weight(1f),
-                                    colors = ButtonDefaults.buttonColors(containerColor = Secondary),
-                                    shape = RoundedCornerShape(8.dp)
+                                    colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = PrimaryDark),
+                                    shape = RoundedCornerShape(10.dp)
                                 ) { Text("用大模型分析") }
                             }
                         }
@@ -468,12 +476,12 @@ private fun ActiveConditionBar(
     onClearAll: () -> Unit,
     isSearching: Boolean = false
 ) {
-    Surface(color = Surface, shadowElevation = 1.dp) {
+    Surface(color = Surface, shadowElevation = 0.dp, border = BorderStroke(1.dp, Divider)) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(Icons.Default.FilterList, null, tint = Primary, modifier = Modifier.size(18.dp))
+            Icon(Icons.Default.FilterList, null, tint = Accent, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -491,7 +499,7 @@ private fun ActiveConditionBar(
                     overflow = TextOverflow.Ellipsis
                 )
                 if (ruleDescription != null && query.isNotBlank()) {
-                    Text(ruleDescription, fontSize = 10.sp, color = Primary,
+                    Text(ruleDescription, fontSize = 10.sp, color = Accent,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
@@ -518,7 +526,7 @@ private fun ThinProgress(label: String, progress: Int, total: Int) {
             Spacer(Modifier.height(4.dp))
             LinearProgressIndicator(
                 progress = if (total > 0) progress.toFloat() / total else 0f,
-                modifier = Modifier.fillMaxWidth(), color = Primary, trackColor = ProgressTrack
+                modifier = Modifier.fillMaxWidth(), color = Accent, trackColor = ProgressTrack
             )
             Text("$progress / $total", fontSize = 10.sp, color = OnSurface.copy(alpha = 0.5f))
         }
@@ -591,7 +599,7 @@ private fun SearchPanel(
                 SuggestionChip(
                     onClick = { text = s; onQueryChange(s) },
                     label = { Text(s, fontSize = 12.sp) },
-                    shape = CircleShape,
+                    shape = RoundedCornerShape(10.dp),
                     colors = SuggestionChipDefaults.suggestionChipColors(
                         containerColor = ChipBackground, labelColor = ChipText
                     )
@@ -652,7 +660,8 @@ private fun FilterPanel(
         }
 
         if (filterSummary != null) {
-            Surface(shape = RoundedCornerShape(6.dp), color = Primary.copy(alpha = 0.10f)) {
+            Surface(shape = RoundedCornerShape(8.dp), color = AccentSoft,
+                border = BorderStroke(1.dp, Accent.copy(alpha = 0.28f))) {
                 Text("当前：$filterSummary", fontSize = 11.sp, color = Primary,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
             }
@@ -698,8 +707,8 @@ private fun FilterPanel(
                     if (r == null) customError = "日期格式不正确：${TimeQueryParser.DATE_FORMAT_HINT}"
                     else { customError = null; onTimeRangeChange(r) }
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = Primary),
-                shape = RoundedCornerShape(8.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Primary, contentColor = OnPrimary),
+                shape = RoundedCornerShape(10.dp),
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 14.dp)
             ) { Text("应用", fontSize = 12.sp) }
         }
@@ -746,7 +755,7 @@ private fun FilterPanel(
                     SuggestionChip(
                         onClick = { locationText = s.label; onSelectPlace(s) },
                         label = { Text("${s.label} · ${s.count}", fontSize = 11.sp) },
-                        shape = CircleShape,
+                        shape = RoundedCornerShape(10.dp),
                         colors = SuggestionChipDefaults.suggestionChipColors(
                             containerColor = ChipBackground, labelColor = ChipText
                         )
@@ -763,7 +772,7 @@ private fun FilterPanel(
             Spacer(Modifier.height(8.dp))
             LinearProgressIndicator(
                 progress = if (exifTotal > 0) exifProgress.toFloat() / exifTotal else 0f,
-                modifier = Modifier.fillMaxWidth(), color = Primary, trackColor = ProgressTrack
+                modifier = Modifier.fillMaxWidth(), color = Accent, trackColor = ProgressTrack
             )
             Text("正在读取照片的时间与地点 $exifProgress / $exifTotal", fontSize = 10.sp,
                 color = OnSurface.copy(alpha = 0.6f), modifier = Modifier.padding(top = 4.dp))
@@ -787,7 +796,8 @@ private fun PanelCard(content: @Composable ColumnScope.() -> Unit) {
         modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 5.dp),
         shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = Surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+        border = BorderStroke(1.dp, Divider),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
         Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp), content = content)
     }
@@ -808,10 +818,10 @@ private fun TimePresetChip(label: String, selected: Boolean, onClick: () -> Unit
     SuggestionChip(
         onClick = onClick,
         label = { Text(label, fontSize = 11.sp) },
-        shape = CircleShape,
+        shape = RoundedCornerShape(10.dp),
         colors = SuggestionChipDefaults.suggestionChipColors(
-            containerColor = if (selected) Primary.copy(alpha = 0.18f) else ChipBackground,
-            labelColor = if (selected) Primary else ChipText
+            containerColor = if (selected) Primary else ChipBackground,
+            labelColor = if (selected) OnPrimary else ChipText
         )
     )
 }
@@ -872,8 +882,8 @@ private fun AnalysisStatusBar(
                         color = OnSurface.copy(alpha = 0.55f))
                 }
                 Button(onClick = onContinueAnalysis,
-                    colors = ButtonDefaults.buttonColors(containerColor = Primary),
-                    shape = RoundedCornerShape(8.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Primary, contentColor = OnPrimary),
+                    shape = RoundedCornerShape(10.dp),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
                 ) { Text("继续分析", fontSize = 11.sp) }
             }
@@ -912,8 +922,8 @@ private fun AnalysisStatusBar(
                     Text("全部重来", fontSize = 11.sp)
                 }
                 Button(onClick = onResumeAnalysis,
-                    colors = ButtonDefaults.buttonColors(containerColor = Primary),
-                    shape = RoundedCornerShape(8.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Primary, contentColor = OnPrimary),
+                    shape = RoundedCornerShape(10.dp),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
                 ) { Text("继续", fontSize = 11.sp) }
             }
@@ -928,8 +938,8 @@ private fun AnalysisStatusBar(
                     Text("怎么用", fontSize = 11.sp)
                 }
                 Button(onClick = onStartAnalysis,
-                    colors = ButtonDefaults.buttonColors(containerColor = Primary),
-                    shape = RoundedCornerShape(8.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Primary, contentColor = OnPrimary),
+                    shape = RoundedCornerShape(10.dp),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
                 ) { Text("开始分析", fontSize = 11.sp) }
             }
@@ -1071,10 +1081,11 @@ private fun PhotoListItem(
 
     Card(
         modifier = Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onLongClick),
-        shape = RoundedCornerShape(12.dp),
-        elevation = CardDefaults.cardElevation(defaultElevation = if (isSelected) 3.dp else 1.dp),
+        shape = RoundedCornerShape(14.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        border = BorderStroke(if (isSelected) 2.dp else 1.dp, if (isSelected) Accent else Divider),
         colors = CardDefaults.cardColors(
-            containerColor = if (isSelected) Primary.copy(alpha = 0.10f) else Surface
+            containerColor = if (isSelected) AccentSoft else Surface
         )
     ) {
         Row(modifier = Modifier.padding(8.dp), verticalAlignment = Alignment.Top) {
@@ -1083,16 +1094,16 @@ private fun PhotoListItem(
                     model = imageRequest,
                     contentDescription = photo.displayName,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.size(88.dp).clip(RoundedCornerShape(8.dp))
+                    modifier = Modifier.size(88.dp).clip(RoundedCornerShape(10.dp))
                 )
                 if (selectionMode) {
                     Box(
                         modifier = Modifier.align(Alignment.TopStart).padding(4.dp).size(20.dp)
                             .clip(CircleShape)
-                            .background(if (isSelected) Primary else Color.White.copy(alpha = 0.85f)),
+                            .background(if (isSelected) Accent else Color.White.copy(alpha = 0.90f)),
                         contentAlignment = Alignment.Center
                     ) {
-                        if (isSelected) Icon(Icons.Default.Check, null, tint = Color.White,
+                        if (isSelected) Icon(Icons.Default.Check, null, tint = PrimaryDark,
                             modifier = Modifier.size(14.dp))
                     }
                 }
@@ -1153,10 +1164,11 @@ private fun PhotoThumbnail(
 ) {
     Card(
         modifier = Modifier.aspectRatio(1f).combinedClickable(onClick = onClick, onLongClick = onLongClick),
-        shape = RoundedCornerShape(8.dp),
-        elevation = CardDefaults.cardElevation(defaultElevation = if (isSelected) 4.dp else 1.dp),
+        shape = RoundedCornerShape(10.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        border = BorderStroke(if (isSelected) 2.dp else 1.dp, if (isSelected) Accent else Divider),
         colors = CardDefaults.cardColors(
-            containerColor = if (isSelected) Primary.copy(alpha = 0.15f) else Color.White
+            containerColor = if (isSelected) AccentSoft else Color.White
         )
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
@@ -1174,10 +1186,10 @@ private fun PhotoThumbnail(
                 Box(
                     modifier = Modifier.align(Alignment.TopStart).padding(4.dp).size(24.dp)
                         .clip(CircleShape)
-                        .background(if (isSelected) Primary else Color.White.copy(alpha = 0.8f)),
+                        .background(if (isSelected) Accent else Color.White.copy(alpha = 0.90f)),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (isSelected) Icon(Icons.Default.Check, null, tint = Color.White,
+                    if (isSelected) Icon(Icons.Default.Check, null, tint = PrimaryDark,
                         modifier = Modifier.size(16.dp))
                 }
             } else if (photo.isAnalyzed) {
@@ -1203,8 +1215,8 @@ private fun EmptyState(message: String, actionLabel: String? = null, onAction: (
             if (actionLabel != null && onAction != null) {
                 Spacer(Modifier.height(14.dp))
                 Button(onClick = { onAction?.invoke() },
-                    colors = ButtonDefaults.buttonColors(containerColor = Primary),
-                    shape = RoundedCornerShape(8.dp)) {
+                    colors = ButtonDefaults.buttonColors(containerColor = Primary, contentColor = OnPrimary),
+                    shape = RoundedCornerShape(10.dp)) {
                     Icon(Icons.Default.Refresh, null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(actionLabel)
