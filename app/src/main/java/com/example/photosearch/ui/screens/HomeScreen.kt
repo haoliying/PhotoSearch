@@ -115,6 +115,7 @@ fun HomeScreen(
     exifMap: Map<Long, PhotoExif> = emptyMap(),
     // v3.8.0：后台检索状态 / EXIF 缓存版本（触发列表刷新，避免全量复制）
     isSearching: Boolean = false,
+    searchError: String? = null,
     exifVersion: Int = 0,
     // v3.10.0 后台守护
     backgroundWatchActive: Boolean = false,
@@ -346,6 +347,21 @@ fun HomeScreen(
                     onClearFilters = onClearFilters,
                     onClose = { showFilters = false }
                 )
+            }
+
+            // ---------- v3.12.6：检索异常提示（此时已复位搜索中状态） ----------
+            if (!selectionMode && searchError != null) {
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        "$searchError（已恢复全部照片，可换个关键词重试）",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    )
+                }
             }
 
             // ---------- v3.12.0：大模型出错直接提示原因，并引导到自定义配置 ----------

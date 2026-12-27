@@ -2,6 +2,7 @@ package com.example.photosearch.viewmodel
 
 import android.app.Application
 import android.net.Uri
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.photosearch.data.*
@@ -17,6 +18,7 @@ import com.example.photosearch.service.IncrementBuffer
 import com.example.photosearch.service.MemoryGuard
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.joinAll
@@ -77,6 +79,8 @@ data class PhotoSearchState(
     val noLocationCount: Int = 0,
     // v3.8.0
     val isSearching: Boolean = false,
+    /** v3.12.6：检索异常时复位搜索中状态并给出原因，避免一直停在「搜索中…」 */
+    val searchError: String? = null,
     /** exifMap 是同一个 ConcurrentHashMap 引用，靠版本号触发 UI 刷新，避免全量复制。 */
     val exifVersion: Int = 0,
     // v3.9.0 断点续分析：按 photoId 统计，不再依赖「照片总数相等」或列表下标
@@ -352,10 +356,28 @@ class PhotoViewModel(application: Application) : AndroidViewModel(application) {
             if (delayMs > 0) delay(delayMs)
             if (gen != filterGeneration) return@launch
             val snapshot = _state.value
-            _state.value = _state.value.copy(isSearching = true)
-            val outcome = withContext(Dispatchers.Default) {
-                val job = currentCoroutineContext()[Job]
-                computeFilters(snapshot, gen) { job?.isActive != false }
+            _state.value = _state.value.copy(isSearching = true, searchError = null)
+            val outcome = try {
+                withContext(Dispatchers.Default) {
+                    val job = currentCoroutineContext()[Job]
+                    computeFilters(snapshot, gen) { job?.isActive != false }
+                }
+            } catch (e: CancellationException) {
+                if (gen == filterGeneration) _state.value = _state.value.copy(isSearching = false)
+                throw e
+            } catch (e: Exception) {
+                // v3.12.6：任何检索异常都必须复位 isSearching，否则界面永远停在「搜索中…」
+                Log.e("PhotoViewModel", "检索失败 (gen=$gen)", e)
+                if (gen == filterGeneration) {
+                    _state.value = _state.value.copy(
+                        isSearching = false,
+                        searchError = "检索出错：${e.message ?: "未知错误"}",
+                        filteredPhotos = snapshot.allPhotos,
+                        searchResultCount = 0,
+                        matchPercents = emptyMap()
+                    )
+                }
+                return@launch
             }
             if (gen != filterGeneration) return@launch          // 已有更新的查询
             if (outcome == null) return@launch                    // 本次被取消
@@ -367,7 +389,8 @@ class PhotoViewModel(application: Application) : AndroidViewModel(application) {
                 noTimeCount = outcome.noTime,
                 noLocationCount = outcome.noLoc,
                 matchPercents = outcome.matchPercents,
-                isSearching = false
+                isSearching = false,
+                searchError = null
             )
         }
     }

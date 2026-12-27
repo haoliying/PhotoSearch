@@ -159,6 +159,14 @@ private data class ReleaseInfo(
 
 private val RELEASES = listOf(
     ReleaseInfo(
+        "v3.12.6", "2026-12-27", "修复「搜索一直转圈、没有结果」· 门控性能回到秒级",
+        listOf(
+            "v3.12.4 引入的标签门控对每张照片重复计算场景与别名正则，25000 张全库检索从 2 秒退化到 38.7 秒；改为每张照片一次场景解析 + O(1) 别名查表后回到 1.76 秒",
+            "门控判定与 v3.12.5 逐位等价（4000 组随机对比零差异），雪山「自行车 70%」误判仍被阻断，室内/海滩正常召回不回退",
+            "检索协程加入异常兜底：出错时复位「搜索中…」、显示具体错误并恢复全部照片；新增 V323Eval 21 项，19 套离线评测全绿"
+        )
+    ),
+    ReleaseInfo(
         "v3.12.5", "2026-12-27", "修复 v3.12.4 门控过宽导致「搜索啥也不出来」",
         listOf(
             "门控由「全局冲突场景 + 全物体白名单」改为「场景类别 × 物体类别」精确矩阵：室内只约束车辆、海滩放行雨伞/船、荒野只约束车辆与室内物品；雪山「自行车 70%」误判仍被阻断",
@@ -376,6 +384,6 @@ private fun currentVersion(context: android.content.Context): String {
         val info = context.packageManager.getPackageInfo(context.packageName, 0)
         "v${info.versionName} (${info.versionCode})"
     } catch (e: Exception) {
-        "v3.12.5 (25)"
+        "v3.12.6 (26)"
     }
 }

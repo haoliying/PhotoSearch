@@ -172,6 +172,7 @@ class MainActivity : ComponentActivity() {
                                 exifMap = state.exifMap,
                                 // v3.8.0
                                 isSearching = state.isSearching,
+                                searchError = state.searchError,
                                 exifVersion = state.exifVersion,
                                 // v3.10.0 后台守护
                                 backgroundWatchActive = state.backgroundWatchActive,
