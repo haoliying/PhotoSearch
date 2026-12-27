@@ -159,6 +159,15 @@ private data class ReleaseInfo(
 
 private val RELEASES = listOf(
     ReleaseInfo(
+        "v3.14.0", "2026-12-27", "修复单字搜索搜不到 · 独立中文单字查询全面生效",
+        listOf(
+            "现象：搜「牙齿」能搜到、搜「牙」却 0 结果；「书 / 伞 / 杯 / 桥 / 鱼 / 鸟」等词表外单字同样搜不到，而概念表内的「猫 / 狗 / 花 / 山 / 海」能搜到",
+            "原因：全文检索的中文词元与索引打分硬性要求长度 >= 2，独立单字在切词阶段就被丢弃；只有概念词表收录的单字能靠概念通道命中",
+            "修复：在内容层单独识别「独立中文单字」（含「有牙的照片」这类口语修饰），放行全文索引打分、排除条件与大模型意图中的单字；时间/地点剥离后的残留字与长查询拆出的单字 n-gram 仍严格拒绝，精确率不回退",
+            "新增 V325Eval 32 项，全部 21 套离线评测通过；25000 张单字查询 272ms。覆盖安装即可，无需重新分析"
+        )
+    ),
+    ReleaseInfo(
         "v3.13.0", "2026-12-27", "用大模型理解搜索意图 · 只调一次、不传图、失败自动降级",
         listOf(
             "设置中新增「用大模型理解搜索词」开关，复用已配置的接口地址与 API Key；每次搜索只发 1 次纯文本请求，把口语化描述解析成时间、地点、核心词、同义词、排除词和 AND/OR 逻辑，再由本地引擎秒级扫图",
@@ -392,6 +401,6 @@ private fun currentVersion(context: android.content.Context): String {
         val info = context.packageManager.getPackageInfo(context.packageName, 0)
         "v${info.versionName} (${info.versionCode})"
     } catch (e: Exception) {
-        "v3.13.0 (27)"
+        "v3.14.0 (28)"
     }
 }

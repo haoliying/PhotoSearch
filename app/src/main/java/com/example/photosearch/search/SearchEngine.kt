@@ -301,7 +301,7 @@ object SearchEngine {
 
     /**
      * 严格文本匹配：
-     * - 英文用词边界，中文要求整词包含且长度 >= 2
+     * - 英文用词边界，中文要求整词包含且长度 >= 2（独立中文单字查询除外）
      * - 不做双向 contains、不做字符集合重叠、不做 2 字子串模糊
      */
     private fun strictMatch(keyword: String, metadata: PhotoMetadata): Boolean {
@@ -309,6 +309,8 @@ object SearchEngine {
         if (kw.isEmpty()) return false
 
         val isAscii = STRICT_ASCII.matches(kw)
+        // v3.14.0：排除条件中的独立中文单字（「不要牙」）同样能否决「牙齿」照片
+        val canContain = kw.length >= 2 || ConceptRegistry.isSingleCjk(kw)
 
         fun hit(text: String): Boolean {
             val t = text.lowercase()
@@ -316,12 +318,12 @@ object SearchEngine {
                 // v3.8.0：无正则词边界，等价于旧的 (?<![a-z])kw(?![a-z])
                 ConceptRegistry.containsAsciiWord(t, kw)
             } else {
-                t == kw || (kw.length >= 2 && t.contains(kw))
+                t == kw || (canContain && t.contains(kw))
             }
         }
 
         if (metadata.vlmKeywords.any { hit(it) }) return true
-        if (kw.length >= 2 && metadata.description.isNotBlank() && hit(metadata.description)) return true
+        if (canContain && metadata.description.isNotBlank() && hit(metadata.description)) return true
         return metadata.labels.any { it.confidence >= 0.5f && hit(it.text) }
     }
 

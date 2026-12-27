@@ -311,7 +311,7 @@ JSON 字段：
         val ascii = ASCII.matches(s)
         if (ascii) {
             if (s.length < 3) return null
-        } else if (s.length < 2) {
+        } else if (s.length < 2 && !ConceptRegistry.isSingleCjk(s)) {
             return null
         }
         if (s.length > 24) s = s.take(24)
@@ -401,7 +401,7 @@ JSON 字段：
         for (term in spec.terms) {
             val concepts = ConceptRegistry.normalize(term.word)
             val keywords = (listOf(term.word) + ConceptRegistry.tokenizeQuery(term.word))
-                .filter { it.length >= 2 }
+                .filter { it.length >= 2 || ConceptRegistry.isSingleCjk(it) }
                 .distinct()
                 .take(6)
             val expanded = (QueryExpander.expandAll(listOf(term.word)) + term.synonyms)

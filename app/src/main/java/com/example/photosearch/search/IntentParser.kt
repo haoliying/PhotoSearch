@@ -38,6 +38,27 @@ object IntentParser {
         // 3) 剩余文本做内容检索
         val content = LocationMatcher.cleanup(afterLocation)
 
+        // v3.14.0：独立中文单字查询（「牙」「书」「伞」）。
+        // 仅当剥离时间/地点与停用词后恰好剩一个实词汉字时才走此通道，
+        // 既修复「牙齿能搜到、牙搜不到」，又不让时间/地点残留字污染筛选查询。
+        val singleCjk = ConceptRegistry.singleCjkTerm(content)
+        if (singleCjk != null) {
+            val concepts = ConceptRegistry.normalize(singleCjk)
+            val conditions = if (concepts.isNotEmpty()) {
+                concepts.map { c -> SearchCondition(type = typeFor(c), concept = c) }
+            } else {
+                listOf(SearchCondition(type = ConditionType.COMPOSITE, keywords = listOf(singleCjk)))
+            }
+            return SearchIntent(
+                rawQuery = query,
+                conditions = conditions,
+                logicOperator = LogicOperator.RANK,
+                confidence = if (concepts.isNotEmpty()) 0.9f else 0.5f,
+                timeRange = timeRange,
+                locationQuery = locationQuery
+            )
+        }
+
         val (positive, negations) = extractNegations(content)
 
         val orParts = positive.split(OR_SPLIT).map { it.trim() }.filter { it.isNotBlank() }
@@ -135,7 +156,7 @@ object IntentParser {
             pieces += ConceptRegistry.descriptionOf(concepts)
         } else {
             val terms = ConceptRegistry.tokenizeQuery(positive)
-                .filter { it.length >= 2 }
+                .ifEmpty { ConceptRegistry.singleCjkTerm(positive)?.let { listOf(it) } ?: emptyList() }
                 .sortedByDescending { it.length }
                 .take(3)
             if (terms.isNotEmpty()) pieces += "关键词 ${terms.joinToString("、")}"

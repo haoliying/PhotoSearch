@@ -90,8 +90,8 @@ fun main() {
 
     val mixed = """{"terms":["海滩",{"word":"小狗","synonyms":["小狗","dog"]},{"word":"的"},{"word":"杯"}],"exclude":["人物","海滩"]}"""
     val s2 = SearchIntentLlm.parseResponse(mixed)
-    check("A10 字符串/对象混合 + 停用词/单字过滤",
-        s2?.terms?.map { it.word } == listOf("海滩", "小狗"), "terms=${s2?.terms?.map { it.word }}")
+    check("A10 字符串/对象混合 + 停用词过滤，保留单字实词",
+        s2?.terms?.map { it.word } == listOf("海滩", "小狗", "杯"), "terms=${s2?.terms?.map { it.word }}")
     check("A11 排除词与正向词重叠时剔除", s2?.exclude == listOf("人物"), "exclude=${s2?.exclude}")
 
     val flat = """{"positive":["咖啡"],"synonyms":["coffee","美式"],"negative":["茶叶"],"logic":"OR"}"""

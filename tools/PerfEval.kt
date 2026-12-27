@@ -156,10 +156,13 @@ fun main() {
         .sortedByDescending { it.key }
         .map { (w, list) -> w to list.joinToString("\u0001") { it.first } + "\u0001" }
     val idx = ConceptRegistry.SearchIndex(buckets)
-    for (term in listOf("汽车", "轿车", "咖啡", "拿铁", "car", "sedan", "sea", "山峰", "c", "车")) {
+    // v3.14.0：中文单字查询有意放行，从「与旧版逐位等价」探针中移出
+    for (term in listOf("汽车", "轿车", "咖啡", "拿铁", "car", "sedan", "sea", "山峰", "c")) {
         check("分桶索引等价「$term」", idx.score(term) == legacyScore(entries, term),
             "new=${idx.score(term)} old=${legacyScore(entries, term)}")
     }
+    check("v3.14.0 中文单字查询放行「车」，英文单字符仍拒绝",
+        idx.score("车") == 1.0f && idx.score("c") == 0f)
     check("索引桶数远少于原始条目", idx.bucketCount <= entries.size,
         "buckets=${idx.bucketCount} entries=${entries.size}")
 

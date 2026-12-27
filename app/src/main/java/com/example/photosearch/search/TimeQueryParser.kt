@@ -257,7 +257,8 @@ object TimeQueryParser {
             .replace(Regex("""\s+"""), " ").trim()
         // 「2023年在北京拍的汽车」里 DATE_TOKEN 只吃到 2023，残留的「年」
         // 不是内容词，清掉以免污染剩余文本的分词。
-        return joined.replace(Regex("""(?:^|\s)年(?=\s|[^\d\s])"""), " ")
+        // v3.14.0：$ 也纳入前瞻，使「2023年」整段被时间短语消费后不留「年」
+        return joined.replace(Regex("""(?:^|\s)年(?=\s|[^\d\s]|$)"""), " ")
             .replace(Regex("""\s+"""), " ").trim()
     }
 

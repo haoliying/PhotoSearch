@@ -17,7 +17,9 @@ import com.example.photosearch.data.SceneType
  *
  * 全文通道的防噪声约束（与旧版 fuzzyMatch 的本质区别）：
  *  - 不做 2 字符子串模糊、不做双向 contains、不做字符集合重叠
- *  - 中文词元长度 >= 2，英文词元长度 >= 3 且用词边界
+ *  - 中文词元长度 >= 2，英文词元长度 >= 3 且用词边界；
+ *    v3.14.0 例外：用户**独立输入**的单个汉字（如「牙」）作为完整查询词放行，
+ *    长查询仍只生成 2~4 gram，绝不再拆出单字参与匹配
  *  - 只做「查询词出现在照片文本」这一个方向
  *  - 查询侧先剔除停用词，索引侧剔除否定句、不确定表述与描述套话
  *  - 长词优先，命中即停止，避免短 n-gram 乱命中
@@ -117,6 +119,10 @@ object ConceptRegistry {
     )
 
     private val ASCII_WORD = Regex("^[a-z0-9 ]+$")
+
+    /** v3.14.0：是否为独立中文单字查询（如「牙」「书」「伞」）。 */
+    fun isCjkChar(c: Char): Boolean = c in '\u4e00'..'\u9fff'
+    fun isSingleCjk(s: String): Boolean = s.length == 1 && isCjkChar(s[0])
 
     /** 同权重文本拼接分隔符：控制字符不会出现在查询词里，避免跨条目误命中。 */
     private const val INDEX_SEP = "\u0001"
@@ -300,10 +306,43 @@ object ConceptRegistry {
     /**
      * 把自然语言查询切成检索词元。中文按标点切段 → 去停用词 → 保留 2~4 gram，
      * 解决「一杯咖啡」「有汽车的照片」这类带修饰词的中文查询。
+     * 注意：这里始终不产出单字，长查询不会因拆单字而损失精确率；
+     * 独立单字查询由 [singleCjkTerm] 在内容层单独识别。
      */
     private val SEGMENT_SPLIT = Regex("""[\s,，、;；!！?？:：.。()（）\[\]【】]+""")
     private val WHITESPACE = Regex("\\s+")
     private val DESC_SPLIT = Regex("[，。、；！？,.\\s:：;；\\n\"]+")
+
+    /** 时间 / 地点短语剥离后可能残留的语法单字，不能当成内容关键词。 */
+    private val SINGLE_CJK_STOP = (STOPWORDS + listOf(
+        "年", "月", "日", "号", "时", "分", "秒", "在", "于", "拍", "带", "到", "从", "前后", "左右"
+    )).toSet()
+
+    /**
+     * v3.14.0：识别「用户真正输入了一个独立中文单字」的内容查询。
+     * 仅当整段内容去停用词 / 时间地点残留后恰好剩一个汉字时返回该字；
+     * 任何多字词、多个单字或英文都不走此通道，保证精确率不回退。
+     */
+    fun singleCjkTerm(text: String): String? {
+        val t = text.lowercase().trim()
+        if (t.isEmpty()) return null
+        var hit: String? = null
+        for (seg in t.split(SEGMENT_SPLIT)) {
+            var s = seg
+            for (w in SINGLE_CJK_STOP.sortedByDescending { it.length }) s = s.replace(w, " ")
+            for (piece in s.split(WHITESPACE)) {
+                val p = piece.trim()
+                if (p.isEmpty()) continue
+                if (isSingleCjk(p)) {
+                    if (hit != null && hit != p) return null
+                    hit = p
+                } else {
+                    return null
+                }
+            }
+        }
+        return hit
+    }
 
     fun tokenizeQuery(text: String): List<String> {
         val t = text.lowercase().trim()
@@ -380,7 +419,9 @@ object ConceptRegistry {
                 }
                 return 0f
             }
-            if (q.length < 2) return 0f
+            // v3.14.0：独立中文单字查询（「牙」命中「牙齿」）放行；
+            // 长查询拆出的 2~4 gram 不含单字，因此不会放宽多字查询的精确率。
+            if (q.length < 2 && !isSingleCjk(q)) return 0f
             for ((w, text) in buckets) {
                 if (text.contains(q)) return w
             }
@@ -458,7 +499,7 @@ object ConceptRegistry {
         val buckets = mutableMapOf<Float, StringBuilder>()
         fun add(text: String, weight: Float) {
             val s = scrub(text)
-            if (s.length >= 2) {
+            if (s.length >= 2 || isSingleCjk(s)) {
                 buckets.getOrPut(weight) { StringBuilder() }.append(s).append(INDEX_SEP)
             }
         }
