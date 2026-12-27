@@ -159,6 +159,15 @@ private data class ReleaseInfo(
 
 private val RELEASES = listOf(
     ReleaseInfo(
+        "v3.12.4", "2026-12-27", "修复端侧误判标签污染（雪山照识别出自行车 70%）",
+        listOf(
+            "详情页「置信 70%」是端侧 ML Kit 图像标签的原始置信度，不是搜索匹配度；雪山冰川纹理会让通用分类器误判「自行车」，旧版把 0.30 以上标签当作独立检索证据并连带生成「车辆 / 汽车」场景标签",
+            "新增 LabelReliability 场景上下文一致性门控：雪山 / 冰川 / 海滩 / 森林 / 室内等强冲突场景且无道路建筑上下文时，易混淆具体物体需 ≥0.80 或第二独立证据（对象检测 / VLM）才展示与检索",
+            "普通场景维持 0.30 门槛，城市 / 街道 / 公园照片召回不回归；ML Kit 标签阈值 0.20 → 0.30；自行车不再触发车辆场景",
+            "门控作用于读取与检索，存量缓存自动生效，覆盖安装即纠正，无需重新分析；新增 V321Eval 40 项，全部 17 套离线评测通过"
+        )
+    ),
+    ReleaseInfo(
         "v3.12.3", "2026-12-27", "修复测试成功但重新分析提示连接超时 · 区分连接/响应超时",
         listOf(
             "修复「设置页测试连接成功，但照片详情页点重新分析提示连接超时」：测试只发 112×112 小图且只回 OK，真实分析要送最长边 1024 的图片并输出完整中文 JSON，思考型 Qwen3-VL 容易超过 45 秒读取超时",
@@ -359,6 +368,6 @@ private fun currentVersion(context: android.content.Context): String {
         val info = context.packageManager.getPackageInfo(context.packageName, 0)
         "v${info.versionName} (${info.versionCode})"
     } catch (e: Exception) {
-        "v3.12.3 (23)"
+        "v3.12.4 (24)"
     }
 }

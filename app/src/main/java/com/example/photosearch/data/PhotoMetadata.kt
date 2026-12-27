@@ -187,7 +187,8 @@ fun PhotoMetadata.chineseDisplayTags(limit: Int = Int.MAX_VALUE): List<String> {
     // v3.11.0：不依赖大模型的本地增强标签（夜景 / 竖幅 / 合影 / 文字 …）
     localTags.forEach { LabelTranslator.toChinese(it)?.let { t -> out += t } }
     sceneTags.forEach { LabelTranslator.toChinese(it)?.let { t -> out += t } }
-    labels.sortedByDescending { it.confidence }.forEach {
+    // v3.12.4：端侧标签走可靠性门控，避免「雪山照→自行车 70%」这类误判出现在展示标签中
+    com.example.photosearch.search.LabelReliability.reliableLabels(this).forEach {
         LabelTranslator.toChinese(it.text)?.let { t -> out += t }
     }
     detectedObjects.sortedByDescending { it.confidence }.forEach {

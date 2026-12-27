@@ -42,9 +42,10 @@ class EnhancedImageAnalyzer(context: Context) {
     private val faceDetector: FaceDetector
 
     init {
-        // Image labeling with lower threshold for more tags
+        // v3.12.4：0.2 过低会把大量域外噪声标签入库（雪山照 70% 自行车即此类误判），
+        // 提到 0.30 与检索侧 / LabelReliability 展示门槛对齐。
         val labelOptions = ImageLabelerOptions.Builder()
-            .setConfidenceThreshold(0.2f)
+            .setConfidenceThreshold(0.30f)
             .build()
         labeler = ImageLabeling.getClient(labelOptions)
 
@@ -434,10 +435,14 @@ class EnhancedImageAnalyzer(context: Context) {
         }
 
         // Vehicle detection
-        if (allTexts.any { it in listOf("car", "vehicle", "truck", "bus", "motorcycle", "bicycle", "wheel", "tire", "automobile") }) {
+        // v3.12.4：自行车不再触发「车辆/汽车」场景（否则雪山照一个 bicycle 误判
+        // 会连带生成「车辆/汽车/交通工具」中文标签）；且具体车辆标签需 >=0.80
+        // 才足以定性为车辆场景，避免 0.70 假阳性污染场景分类。
+        val vehicleWords = listOf("car", "vehicle", "truck", "bus", "motorcycle", "wheel", "tire", "automobile")
+        if (labels.any { it.confidence >= 0.80f && it.text.lowercase() in vehicleWords }) {
             addScore(SceneType.VEHICLE_SCENE, 3f)
         }
-        if (objects.any { it.label.lowercase() in listOf("car", "vehicle", "truck", "bus", "wheel") }) {
+        if (objects.any { it.confidence >= 0.40f && it.label.lowercase() in listOf("car", "vehicle", "truck", "bus", "wheel") }) {
             addScore(SceneType.VEHICLE_SCENE, 2f)
         }
 
@@ -500,7 +505,8 @@ class EnhancedImageAnalyzer(context: Context) {
             when (scene) {
                 SceneType.BEACH_SEA -> tags.addAll(listOf("海滩", "海边", "沙滩", "海景"))
                 SceneType.MOUNTAIN_HILL -> tags.addAll(listOf("山景", "登山", "爬山"))
-                SceneType.VEHICLE_SCENE -> tags.addAll(listOf("车辆", "汽车", "交通工具"))
+                // v3.12.4：不再生成「汽车」——车辆场景不等于汽车，避免误召
+                SceneType.VEHICLE_SCENE -> tags.addAll(listOf("车辆", "交通工具"))
                 SceneType.FOOD_DRINK -> tags.addAll(listOf("美食", "食物", "餐饮"))
                 SceneType.ANIMAL_PET -> tags.addAll(listOf("动物", "宠物"))
                 SceneType.SPORT_EXERCISE -> tags.addAll(listOf("运动", "健身"))

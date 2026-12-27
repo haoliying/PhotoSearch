@@ -259,7 +259,8 @@ object ConceptRegistry {
         addConceptsOf(m.description, 0.9f)
 
         // 3. ML Kit 标签：英文原文 + 中文翻译都参与概念识别
-        m.labels.filter { it.confidence >= 0.30f }.forEach { label ->
+        // v3.12.4：易混淆具体物体标签需双证据或 >=0.80，阻断「雪山→自行车 70%」误判传播
+        LabelReliability.reliableLabels(m).forEach { label ->
             val w = 0.45f + 0.35f * label.confidence
             addConceptsOf(label.text, w)
             LabelTranslator.toChineseTags(label.text).forEach { addConceptsOf(it, w) }
@@ -468,7 +469,8 @@ object ConceptRegistry {
             .filter { it.length >= 2 }
             .forEach { add(it, 0.85f) }
 
-        m.labels.filter { it.confidence >= 0.30f }.forEach { label ->
+        // v3.12.4：与概念通道共享可靠性门控，存量缓存无需重分析即生效
+        LabelReliability.reliableLabels(m).forEach { label ->
             val w = 0.55f + 0.25f * label.confidence
             add(label.text, w)
             LabelTranslator.toChineseTags(label.text).forEach { add(it, w) }

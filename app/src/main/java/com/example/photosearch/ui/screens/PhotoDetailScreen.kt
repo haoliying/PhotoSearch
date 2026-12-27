@@ -29,6 +29,7 @@ import com.example.photosearch.data.PhotoExif
 import com.example.photosearch.data.PhotoItem
 import com.example.photosearch.data.PhotoMetadata
 import com.example.photosearch.data.SceneType
+import com.example.photosearch.search.LabelReliability
 import com.example.photosearch.ui.theme.*
 import java.text.SimpleDateFormat
 import java.util.*
@@ -345,7 +346,8 @@ fun PhotoDetailScreen(
                         }
 
                         // Labels
-                        if (metadata.labels.isNotEmpty()) {
+                        val reliableLabels = LabelReliability.reliableLabels(metadata)
+                        if (reliableLabels.isNotEmpty()) {
                             Text(
                                 text = "内容标签（角标为识别置信度）",
                                 style = MaterialTheme.typography.titleSmall,
@@ -356,7 +358,7 @@ fun PhotoDetailScreen(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                metadata.labels.sortedByDescending { it.confidence }
+                                reliableLabels
                                     .mapNotNull { label ->
                                         LabelTranslator.toChinese(label.text)?.let { it to label.confidence }
                                     }
