@@ -159,6 +159,14 @@ private data class ReleaseInfo(
 
 private val RELEASES = listOf(
     ReleaseInfo(
+        "v3.12.5", "2026-12-27", "修复 v3.12.4 门控过宽导致「搜索啥也不出来」",
+        listOf(
+            "门控由「全局冲突场景 + 全物体白名单」改为「场景类别 × 物体类别」精确矩阵：室内只约束车辆、海滩放行雨伞/船、荒野只约束车辆与室内物品；雪山「自行车 70%」误判仍被阻断",
+            "冲突场景词移除中文单字「雪/冰/海」与英文单字 ice，避免上海/海鲜/冰淇淋误触发；端侧 ML Kit 阈值恢复 0.20，低置信弱证据通道重新生效",
+            "覆盖安装即生效，不改写已保存结果，无需重新分析；新增 V322Eval 39 项，全部 18 套离线评测通过"
+        )
+    ),
+    ReleaseInfo(
         "v3.12.4", "2026-12-27", "修复端侧误判标签污染（雪山照识别出自行车 70%）",
         listOf(
             "详情页「置信 70%」是端侧 ML Kit 图像标签的原始置信度，不是搜索匹配度；雪山冰川纹理会让通用分类器误判「自行车」，旧版把 0.30 以上标签当作独立检索证据并连带生成「车辆 / 汽车」场景标签",
@@ -368,6 +376,6 @@ private fun currentVersion(context: android.content.Context): String {
         val info = context.packageManager.getPackageInfo(context.packageName, 0)
         "v${info.versionName} (${info.versionCode})"
     } catch (e: Exception) {
-        "v3.12.4 (24)"
+        "v3.12.5 (25)"
     }
 }

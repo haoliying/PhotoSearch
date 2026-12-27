@@ -42,10 +42,12 @@ class EnhancedImageAnalyzer(context: Context) {
     private val faceDetector: FaceDetector
 
     init {
-        // v3.12.4：0.2 过低会把大量域外噪声标签入库（雪山照 70% 自行车即此类误判），
-        // 提到 0.30 与检索侧 / LabelReliability 展示门槛对齐。
+        // v3.12.5：恢复 0.20 以保留 LocalVisualTags 的 0.15~0.30 低置信弱证据通道
+        // （远景小车、遮挡物体靠多弱证据叠加召回）。v3.12.4 曾提到 0.30，导致新分析的
+        // 照片少一路召回；误判过滤改由 LabelReliability 在展示与检索阶段精确执行，
+        // 无需在入库阶段一刀切丢掉低置信标签。
         val labelOptions = ImageLabelerOptions.Builder()
-            .setConfidenceThreshold(0.30f)
+            .setConfidenceThreshold(0.20f)
             .build()
         labeler = ImageLabeling.getClient(labelOptions)
 
