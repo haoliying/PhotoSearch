@@ -27,6 +27,52 @@ object VlmEndpoint {
     const val ANALYZE_READ_TIMEOUT_MS = 45_000
     const val TEST_PROMPT = "请只回复 OK"
 
+    /**
+     * v3.12.2：测试连接 / 极小图保护的最小边长。
+     * Qwen3-VL 明确要求高度和宽度都大于 28；112 同时是 28、16、14 的倍数，
+     * 兼容 Qwen3-VL / Qwen2-VL / InternVL / LLaVA 等主流 VLM 的最小尺寸与 patch 对齐要求。
+     */
+    const val MIN_IMAGE_SIDE = 112
+
+    /** 112×112 JPEG（1005 字节，base64 1340 字符），用于「测试连接」的真实多模态请求。 */
+    const val TEST_IMAGE_BASE64 =
+        "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCABwAHADASIAAhEBAxEB/8QAGQABAQEBAQEAAAAAAAAAAAAAAAYEBQMH/8QALRABAAABBwoHAAAAAAAAAAAAAAEDBhEWRVFlAgUSEzFxg6PC4hQVISRBQ2H/xAAZAQEBAAMBAAAAAAAAAAAAAAAAAgEEBQP/xAAiEQACAQMFAAMBAAAAAAAAAAAAARECAwQTITEyUQUSFBX/2gAMAwEAAhEDEQA/APtgCTIAAAAAAAAAAAAAAAAAcbP2fvJPD+212u0vs0aKKPyN7KTbhGG0lLOyI2vmG8/tK+Ybz+1enV4TqUlkI2vmG8/tK+Ybz+006vBqUlkI2vmG8/tK+Ybz+006vBqUlkONmHP3nfiPbanU6P2aVNNP5C52UNNOGUmmpQAYMgAARs/LP4nSskbPyz+J0vS32RFzqRpsNjJKSkcuN0PiC799WlL5Lw8OrJqhbJcs94y+RC+O4hL5Eb4b2UaH7bkzsdz+Pj/WJc+m7aMknKRyI3w+YNe1v2L6uqVycPMw6saqHunwyymHaHD6lkjZh2hw+pZIudmRb6gB5lgAARs/LP4nSskbPyz+J0vS32RFzqRMvGiT3+jK1S8KZPd6srTzZ1N/Dv8Aw/1/O45ncANQ6oapCNMnu9GVqkIUSe/1beFOpt4cr5j6/nU8zsW0w7Q4fUskbMO0OH1LJuXOzOBb6gB5lgAARs/LP4nSskbPyz+J0vS32RFzqRu1klJOORG+HxFrNq79hXVD5Lw8yrGqlbp8owjVGQyI3w3EJDIhfHe0PxXJjY7n9jH+sw58PCTk45cbofMWvYbBv2LCtKFycPMzKsmqXslwiymHaHD6lkjZh2hw+pZIudmRb6gB5lgAAcbP2YfO/D+51Op0vr0qaaP2FzsjKbTlGGk1DI2oeJcjuKh4lyO5ZC9Sr0nTpI2oeJcjuKh4lyO5ZBqVejTpI2oeJcjuKh4lyO5ZBqVejTpONmHMPkniPc67XaP16NFFP7G92QQ225ZSSShABgyAAAAAAAAAAAAAAAAH/9k="
+
+    /**
+     * 解析 base64 编码 JPEG 的宽高（遍历 SOF 标记），纯 Kotlin 实现。
+     * 返回 `width to height`；非法或非 JPEG 返回 null。供自检与离线评测使用。
+     */
+    fun jpegDimensions(base64: String): Pair<Int, Int>? {
+        val bytes = try {
+            java.util.Base64.getDecoder().decode(base64)
+        } catch (_: Exception) {
+            return null
+        }
+        if (bytes.size < 4 || bytes[0] != 0xFF.toByte() || bytes[1] != 0xD8.toByte()) return null
+        var i = 2
+        while (i < bytes.size) {
+            if (bytes[i] != 0xFF.toByte()) return null
+            while (i < bytes.size && bytes[i] == 0xFF.toByte()) i++
+            if (i >= bytes.size) return null
+            val marker = bytes[i].toInt() and 0xFF
+            i++
+            // 无载荷标记（SOI / EOI / RSTn / TEM）
+            if (marker == 0xD8 || marker == 0xD9 || marker == 0x01 || marker in 0xD0..0xD7) continue
+            if (i + 2 > bytes.size) return null
+            val length = ((bytes[i].toInt() and 0xFF) shl 8) or (bytes[i + 1].toInt() and 0xFF)
+            if (length < 2 || i + length > bytes.size) return null
+            val isSof = marker in 0xC0..0xC3 || marker in 0xC5..0xC7 ||
+                marker in 0xC9..0xCB || marker in 0xCD..0xCF
+            if (isSof && length >= 7) {
+                val height = ((bytes[i + 3].toInt() and 0xFF) shl 8) or (bytes[i + 4].toInt() and 0xFF)
+                val width = ((bytes[i + 5].toInt() and 0xFF) shl 8) or (bytes[i + 6].toInt() and 0xFF)
+                return width to height
+            }
+            i += length
+        }
+        return null
+    }
+
     data class Spec(
         val id: String,
         val displayName: String,
@@ -192,11 +238,28 @@ object VlmEndpoint {
             else -> "接口返回错误"
         }
         val detail = extractServerMessage(body)
-        val extra = if (code == 400 && looksLikeVisionUnsupported(detail)) {
-            "（该模型可能不支持图片，请换成视觉模型）"
-        } else ""
+        val extra = when {
+            code == 400 && looksLikeImageTooSmall(detail) ->
+                "（图片尺寸过小：部分 VL 模型要求宽高大于 28，请换用更大的照片或升级应用）"
+            code == 400 && looksLikeVisionUnsupported(detail) ->
+                "（该模型可能不支持图片，请换成视觉模型）"
+            else -> ""
+        }
         val text = "$hint（HTTP $code）$extra" + if (detail.isNotBlank()) "：$detail" else ""
         return text.take(MAX_ERROR_LENGTH)
+    }
+
+    /** 识别服务端对「图片宽高过小」的报错（如 Qwen3-VL 的 height(8) or width(8) must be larger than 28）。 */
+    private fun looksLikeImageTooSmall(message: String): Boolean {
+        val m = message.lowercase()
+        if (m.contains("token")) return false
+        val sizeComplaint = m.contains("larger than") || m.contains("too small") ||
+            m.contains("smaller than") || m.contains("at least") || m.contains("minimum") ||
+            m.contains("min_") || m.contains("过小") || m.contains("太小") || m.contains("小于")
+        val imageContext = m.contains("height") || m.contains("width") || m.contains("image") ||
+            m.contains("pixel") || m.contains("size") || m.contains("28") ||
+            m.contains("尺寸") || m.contains("像素") || m.contains("分辨率")
+        return sizeComplaint && imageContext
     }
 
     /** 从 JSON / 纯文本响应体中提取短消息，压缩空白，避免把整页 HTML 塞进界面。 */

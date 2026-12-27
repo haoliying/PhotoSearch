@@ -12,6 +12,7 @@ import com.example.photosearch.data.LabelTranslator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlin.math.roundToInt
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -34,12 +35,11 @@ class VisionLanguageAnalyzer(private val context: Context) {
         private const val MAX_RESPONSE_BYTES = 128 * 1024
 
         /**
-         * 8×8 纯灰 JPEG（629 字节）。v3.12.1「测试连接」用它发真实多模态请求：
-         * 旧版只发纯文本，既不能验证模型是否收图，又会因思考型 VL 模型
-         * 把 8 个 token 全用在 reasoning 上而卡住 / 误报失败。
+         * v3.12.2：测试图尺寸收敛到 [VlmEndpoint]（112×112 JPEG）。
+         * 旧版 8×8 图被 Qwen3-VL 以「height(8) or width(8) must be larger than 28」拒绝；
+         * 112 同时大于 28 且是 28/16/14 的倍数，体积仅 ~1KB，兼顾兼容性与测试速度。
          */
-        private const val TEST_IMAGE_BASE64 =
-            "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDABQODxIPDRQSEBIXFRQYHjIhHhwcHj0sLiQySUBMS0dARkVQWnNiUFVtVkVGZIhlbXd7gYKBTmCNl4x9lnN+gXz/2wBDARUXFx4aHjshITt8U0ZTfHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHz/wAARCAAIAAgDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwAooooA/9k="
+        private val TEST_IMAGE_BASE64: String get() = VlmEndpoint.TEST_IMAGE_BASE64
 
         /** 兼容旧调用点：预设服务商（displayName, apiUrl, modelName, apiKeyUrl, freeInfo）。 */
         data class ProviderConfig(
@@ -95,7 +95,12 @@ class VisionLanguageAnalyzer(private val context: Context) {
                 val bitmap = loadAndResizeBitmap(uri)
                     ?: return@withContext VlmResult("", emptyList(), false, "无法加载图片")
                 val base64Image = try {
-                    bitmapToBase64(bitmap)
+                    val normalized = ensureMinImageSize(bitmap)
+                    try {
+                        bitmapToBase64(normalized)
+                    } finally {
+                        if (normalized !== bitmap && !normalized.isRecycled) normalized.recycle()
+                    }
                 } finally {
                     if (!bitmap.isRecycled) bitmap.recycle()
                 }
@@ -108,7 +113,7 @@ class VisionLanguageAnalyzer(private val context: Context) {
 
     /**
      * 设置页「测试连接」：用与图片分析完全相同的地址 / 模型名 / Key，
-     * 发一张 8×8 图片的**真实多模态**请求，让用户在跑几万张之前立刻验证
+     * 发一张 112×112 图片的**真实多模态**请求，让用户在跑几万张之前立刻验证
      * 「这个模型能不能收图」。
      *
      * v3.12.1 修三件事：
@@ -551,6 +556,19 @@ class VisionLanguageAnalyzer(private val context: Context) {
             sampleSize *= 2
         }
         return sampleSize
+    }
+
+    /**
+     * v3.12.2：极小图（如小于 28px 的图标 / 缩略图）会被 Qwen3-VL 等模型
+     * 以 HTTP 400 拒绝，送入模型前最少放大到 [VlmEndpoint.MIN_IMAGE_SIDE]，保持宽高比。
+     */
+    private fun ensureMinImageSize(bitmap: Bitmap): Bitmap {
+        val minSide = VlmEndpoint.MIN_IMAGE_SIDE
+        if (bitmap.width >= minSide && bitmap.height >= minSide) return bitmap
+        val scale = maxOf(minSide.toFloat() / bitmap.width, minSide.toFloat() / bitmap.height)
+        val targetW = maxOf(minSide, (bitmap.width * scale).roundToInt())
+        val targetH = maxOf(minSide, (bitmap.height * scale).roundToInt())
+        return Bitmap.createScaledBitmap(bitmap, targetW, targetH, true)
     }
 
     private fun bitmapToBase64(bitmap: Bitmap): String {

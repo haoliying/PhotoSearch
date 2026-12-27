@@ -503,7 +503,7 @@ fun SettingsScreen(
                             }
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                "会带一张极小图片真实验证收图能力，出错直接显示原因",
+                                "会带一张 112×112 小图片真实验证收图能力，出错直接显示原因",
                                 fontSize = 10.sp,
                                 color = OnSurface.copy(alpha = 0.55f),
                                 modifier = Modifier.weight(1f)

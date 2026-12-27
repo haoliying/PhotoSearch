@@ -159,6 +159,16 @@ private data class ReleaseInfo(
 
 private val RELEASES = listOf(
     ReleaseInfo(
+        "v3.12.2", "2026-12-27", "修复 Qwen3-VL 图片尺寸过小 HTTP 400 · 极小图保护",
+        listOf(
+            "修复「请求参数或模型不被接受(HTTP 400): height(8) or width(8) must be larger than 28 for Qwen3 VL models」：v3.12.1 测试连接内置 8×8 JPEG，而 Qwen3-VL 要求宽高都大于 28，必然被拒绝",
+            "测试图改为 112×112 JPEG（约 1KB）：大于 28 且同时是 28 / 16 / 14 的倍数，兼容 Qwen3-VL、Qwen2-VL、InternVL、LLaVA 等主流 VLM 的最小尺寸与 patch 对齐要求",
+            "真实分析增加极小图保护：宽或高小于 112 的图片按比例放大后再送模型，避免缩略图 / 小图标触发同一个 400",
+            "HTTP 400 诊断增强：识别「图片尺寸过小」并给出中文提示，不再只显示英文原文，也不误判为「模型不支持图片」",
+            "新增 V319Eval 33 项，全部 15 套离线评测通过，RecallEval F1=0.933 未回归"
+        )
+    ),
+    ReleaseInfo(
         "v3.12.1", "2026-12-27", "测试连接不再卡住 · 换模型后生效 · 兼容各种 VL 模型",
         listOf(
             "修复「设置好 qwen3vl 后点测试一直是测试中」：旧版测试连接发纯文本请求且只用 8 个 token，超时 30+60 秒无硬兜底，思考型视觉模型响应慢、token 被 reasoning 吃光后界面长时间卡住；设置页协程也没有 finally 保证状态复位",
@@ -340,6 +350,6 @@ private fun currentVersion(context: android.content.Context): String {
         val info = context.packageManager.getPackageInfo(context.packageName, 0)
         "v${info.versionName} (${info.versionCode})"
     } catch (e: Exception) {
-        "v3.12.1 (21)"
+        "v3.12.2 (22)"
     }
 }

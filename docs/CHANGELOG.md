@@ -7,8 +7,8 @@
 
 | 项目 | 值 |
 | --- | --- |
-| 版本名 | 3.12.1 |
-| versionCode | 21 |
+| 版本名 | 3.12.2 |
+| versionCode | 22 |
 | 发布日期 | 2026-12-27 |
 | 包名 | `com.example.photosearch` |
 | 最低 Android | API 26（Android 8.0） |
@@ -19,6 +19,7 @@
 
 | 版本 | 日期 | 主题 | 详细文档 |
 | --- | --- | --- | --- |
+| v3.12.2 | 2026-12-27 | 修复 Qwen3-VL 图片尺寸过小 HTTP 400 · 极小图保护 | [CHANGELOG_v3.12.2.md](CHANGELOG_v3.12.2.md) |
 | v3.12.1 | 2026-12-27 | 测试连接不再卡住 · 换模型后生效 · 兼容各种 VL 模型 | [CHANGELOG_v3.12.1.md](CHANGELOG_v3.12.1.md) |
 | v3.12.0 | 2026-12-26 | 大模型自由配置 · 错误可见 · 一键测试连接 | [CHANGELOG_v3.12.0.md](CHANGELOG_v3.12.0.md) |
 | v3.11.5 | 2026-11-15 | 修复严格档搜不到 · 匹配度口径统一 | [CHANGELOG_v3.11.5.md](CHANGELOG_v3.11.5.md) |
@@ -36,6 +37,19 @@
 | v3.5.1 | 2026-11-07 | 修复相册照片不可见 | — |
 | v3.5.0 | 2026-11-07 | 搜索准确度修复、首个签名发行版 | [SEARCH_ACCURACY.md](SEARCH_ACCURACY.md) |
 | v3.1 及更早 | 初始版本 | 相册扫描、本地标签、VLM 描述、自然语言检索 | — |
+
+---
+
+## v3.12.2 · 修复 Qwen3-VL 图片尺寸过小 HTTP 400
+
+**解决的问题**：用户反馈「请求参数或模型不被接受(HTTP 400) : height(8) or width(8) must be larger than 28 for Qwen3 VL models.」。
+
+**根因**：v3.12.1 的「测试连接」为压缩请求体积内置了一张 8×8 JPEG，而 Qwen3-VL 要求输入图片宽高都大于 28，必然被拒绝；极小图送入真实分析时也会触发同样错误。旧版 HTTP 400 诊断只给出「请求参数或模型不被接受」与原始英文，缺少中文说明。
+
+**改动**：
+- `ml/VlmEndpoint.kt`：测试图改为 112×112 JPEG（1005 字节，同时大于 28 且为 28/16/14 的倍数，兼容 Qwen3-VL / Qwen2-VL / InternVL / LLaVA 等 patch 对齐），新增 `MIN_IMAGE_SIDE` 与纯 Kotlin `jpegDimensions()`；HTTP 400 尺寸过小给出专门中文提示，不误判为「不支持图片」。
+- `ml/VisionLanguageAnalyzer.kt`：测试连接引用统一测试图；真实分析送模型前把宽或高小于 112 的极小图按比例放大并正确回收 bitmap。
+- 新增 `tools/V319Eval.kt`（33 项），全部 15 套离线评测通过，`RecallEval F1=0.933` 未回归（详见 [CHANGELOG_v3.12.2.md](CHANGELOG_v3.12.2.md)）。
 
 ---
 
