@@ -11,6 +11,7 @@ import com.example.photosearch.data.AppConfig
 import com.example.photosearch.data.LabelTranslator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -27,11 +28,18 @@ import java.net.URL
 class VisionLanguageAnalyzer(private val context: Context) {
 
     companion object {
-        private const val CONNECT_TIMEOUT = 30_000
-        private const val READ_TIMEOUT = 60_000
+        // v3.12.1：超时统一由 VlmEndpoint 给出，测试连接最长 20 秒必定返回
         private const val MAX_IMAGE_SIZE = 1024
         private const val JPEG_QUALITY = 80
         private const val MAX_RESPONSE_BYTES = 128 * 1024
+
+        /**
+         * 8×8 纯灰 JPEG（629 字节）。v3.12.1「测试连接」用它发真实多模态请求：
+         * 旧版只发纯文本，既不能验证模型是否收图，又会因思考型 VL 模型
+         * 把 8 个 token 全用在 reasoning 上而卡住 / 误报失败。
+         */
+        private const val TEST_IMAGE_BASE64 =
+            "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDABQODxIPDRQSEBIXFRQYHjIhHhwcHj0sLiQySUBMS0dARkVQWnNiUFVtVkVGZIhlbXd7gYKBTmCNl4x9lnN+gXz/2wBDARUXFx4aHjshITt8U0ZTfHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHz/wAARCAAIAAgDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwAooooA/9k="
 
         /** 兼容旧调用点：预设服务商（displayName, apiUrl, modelName, apiKeyUrl, freeInfo）。 */
         data class ProviderConfig(
@@ -99,8 +107,15 @@ class VisionLanguageAnalyzer(private val context: Context) {
     }
 
     /**
-     * 设置页「测试连接」：发一个极小的纯文本请求，用与图片分析完全相同的
-     * 地址 / 模型名 / Key，让用户在跑几万张之前立刻看到配置错误原因。
+     * 设置页「测试连接」：用与图片分析完全相同的地址 / 模型名 / Key，
+     * 发一张 8×8 图片的**真实多模态**请求，让用户在跑几万张之前立刻验证
+     * 「这个模型能不能收图」。
+     *
+     * v3.12.1 修三件事：
+     *  1) 超时最长 20 秒（旧版 30+60 秒且无硬兜底，UI 一直停在「测试中…」）；
+     *  2) 不再发纯文本请求（旧版对 Qwen3-VL 等思考型 VL 模型会因 8 个 token
+     *     被 reasoning 吃光而卡住 / 误报，且测过也不代表图片分析可用）；
+     *  3) token 预算按推理模型自适应，兼容只认 max_completion_tokens 的服务。
      */
     suspend fun testConnection(): VlmResult {
         return withContext(Dispatchers.IO) {
@@ -111,34 +126,115 @@ class VisionLanguageAnalyzer(private val context: Context) {
                 return@withContext VlmResult("", emptyList(), false, configError)
             }
             try {
-                val requestBody = JSONObject().apply {
-                    put("model", spec.modelName)
-                    put("max_tokens", 8)
-                    put("temperature", 0.0)
-                    put("messages", JSONArray().put(JSONObject().apply {
-                        put("role", "user")
-                        put("content", "请只回复 OK")
-                    }))
-                }
-                val response = post(spec.apiUrl, apiKey, requestBody)
-                if (response.code != 200) {
-                    return@withContext VlmResult(
-                        "", emptyList(), false,
-                        VlmEndpoint.formatHttpError(response.code, response.body)
+                withTimeout(VlmEndpoint.TEST_HARD_TIMEOUT_MS) {
+                    val budget = VlmEndpoint.tokenBudget(spec.modelName, forTest = true)
+                    val requestBody = JSONObject().apply {
+                        put("model", spec.modelName)
+                        put("max_tokens", budget)
+                        put("temperature", 0.0)
+                        put("messages", JSONArray().put(JSONObject().apply {
+                            put("role", "user")
+                            put("content", JSONArray()
+                                .put(JSONObject().apply {
+                                    put("type", "text")
+                                    put("text", VlmEndpoint.TEST_PROMPT)
+                                })
+                                .put(JSONObject().apply {
+                                    put("type", "image_url")
+                                    put("image_url", JSONObject().apply {
+                                        put("url", "data:image/jpeg;base64,$TEST_IMAGE_BASE64")
+                                    })
+                                })
+                            )
+                        }))
+                    }
+                    var response = post(
+                        spec.apiUrl, apiKey, requestBody,
+                        VlmEndpoint.TEST_CONNECT_TIMEOUT_MS, VlmEndpoint.TEST_READ_TIMEOUT_MS
                     )
+                    // 部分推理服务（OpenAI o 系列 / 某些网关）只认 max_completion_tokens
+                    if (response.code == 400 && needsMaxCompletionTokens(response.body)) {
+                        requestBody.remove("max_tokens")
+                        requestBody.put("max_completion_tokens", budget)
+                        response = post(
+                            spec.apiUrl, apiKey, requestBody,
+                            VlmEndpoint.TEST_CONNECT_TIMEOUT_MS, VlmEndpoint.TEST_READ_TIMEOUT_MS
+                        )
+                    }
+                    if (response.code != 200) {
+                        return@withTimeout VlmResult(
+                            "", emptyList(), false,
+                            VlmEndpoint.formatHttpError(response.code, response.body)
+                        )
+                    }
+                    parseTestResponse(response.body, spec)
                 }
-                val parsed = parseResponse(response.body, spec.displayName)
-                if (!parsed.success) return@withContext parsed
-                val warning = if (VlmEndpoint.isTextOnlyModel(spec.modelName, AppConfig.getApiProvider(context))) {
-                    "；注意：该模型为纯文本模型，分析图片需换视觉模型"
-                } else ""
-                VlmResult(
-                    "连接成功：${spec.displayName} / ${spec.modelName}$warning",
-                    emptyList(), true
-                )
             } catch (e: Exception) {
-                VlmResult("", emptyList(), false, VlmEndpoint.formatException(e))
+                val msg = if (e.javaClass.simpleName.contains("TimeoutCancellation")) {
+                    "测试连接超时（${VlmEndpoint.TEST_HARD_TIMEOUT_MS / 1000} 秒）：服务响应过慢。" +
+                        "推理/思考型 VL 模型首次加载可能较慢，可稍后重试，或换用响应更快的非思考型视觉模型"
+                } else VlmEndpoint.formatException(e)
+                VlmResult("", emptyList(), false, msg)
             }
+        }
+    }
+
+    /** 400 且服务端明确提到 max_tokens 不支持时，改用 max_completion_tokens 重试一次。 */
+    private fun needsMaxCompletionTokens(body: String?): Boolean {
+        val m = body?.lowercase().orEmpty()
+        return m.contains("max_tokens") &&
+            (m.contains("max_completion_tokens") || m.contains("not supported") ||
+                m.contains("unsupported") || m.contains("不支持") || m.contains("deprecated"))
+    }
+
+    /** 测试连接只验证「模型能收图并有内容返回」，不要求模型按索引格式输出 JSON。 */
+    private fun parseTestResponse(responseBody: String, spec: VlmEndpoint.Spec): VlmResult {
+        return try {
+            val json = JSONObject(responseBody)
+            if (json.has("error")) {
+                val error = json.opt("error")
+                val msg = when (error) {
+                    is JSONObject -> error.optString("message", "未知错误")
+                    is String -> error
+                    else -> "未知错误"
+                }
+                return VlmResult("", emptyList(), false,
+                    VlmEndpoint.extractServerMessage(msg).ifBlank { "$msg" })
+            }
+            val choices = json.optJSONArray("choices")
+            if (choices == null || choices.length() == 0) {
+                return VlmResult("", emptyList(), false,
+                    "服务返回为空（无 choices）：该模型可能不接受图片，或接口不是 chat/completions 兼容格式")
+            }
+            val message = choices.getJSONObject(0).optJSONObject("message")
+            val parts = mutableListOf<String>()
+            when (val content = message?.opt("content")) {
+                is String -> parts += content
+                is JSONArray -> for (i in 0 until content.length()) {
+                    val item = content.optJSONObject(i)
+                    if (item != null && item.optString("type", "text") == "text") {
+                        parts += item.optString("text", "")
+                    }
+                }
+            }
+            val reasoning = message?.optString("reasoning_content").orEmpty()
+                .ifBlank { message?.optString("reasoning").orEmpty() }
+            val text = VlmEndpoint.mergeContent(parts, reasoning, allowReasoningFallback = true)
+            if (text.isBlank()) {
+                return VlmResult("", emptyList(), false,
+                    "模型只返回了空的思考内容（content 为空）：思考型模型可能把 token 预算全用在 reasoning 上。" +
+                        "可换非思考型 VL 模型，或确认服务商是否对该模型开放多模态输入")
+            }
+            val warning = if (VlmEndpoint.isTextOnlyModel(spec.modelName, AppConfig.getApiProvider(context))) {
+                "；注意：该模型名看起来是纯文本模型，分析图片请换视觉模型"
+            } else ""
+            VlmResult(
+                "连接成功（已验证可接收图片）：${spec.displayName} / ${spec.modelName}$warning",
+                emptyList(), true
+            )
+        } catch (e: Exception) {
+            VlmResult("", emptyList(), false,
+                "解析服务响应失败：${VlmEndpoint.formatException(e)}")
         }
     }
 
@@ -149,7 +245,8 @@ class VisionLanguageAnalyzer(private val context: Context) {
     ): VlmResult {
         val requestBody = JSONObject().apply {
             put("model", spec.modelName)
-            put("max_tokens", 1024)
+            // v3.12.1：思考型 VL 模型需要更大预算，否则 JSON 还没输出就被截断
+            put("max_tokens", VlmEndpoint.tokenBudget(spec.modelName, forTest = false))
             put("temperature", 0.1)
             put("messages", JSONArray().put(JSONObject().apply {
                 put("role", "user")
@@ -168,7 +265,16 @@ class VisionLanguageAnalyzer(private val context: Context) {
             }))
         }
         return try {
-            val response = post(spec.apiUrl, apiKey, requestBody)
+            var response = post(spec.apiUrl, apiKey, requestBody)
+            // 推理服务可能只认 max_completion_tokens，自动适配一次
+            if (response.code == 400 && needsMaxCompletionTokens(response.body)) {
+                requestBody.remove("max_tokens")
+                requestBody.put(
+                    "max_completion_tokens",
+                    VlmEndpoint.tokenBudget(spec.modelName, forTest = false)
+                )
+                response = post(spec.apiUrl, apiKey, requestBody)
+            }
             if (response.code != 200) {
                 VlmResult(
                     "", emptyList(), false,
@@ -184,12 +290,18 @@ class VisionLanguageAnalyzer(private val context: Context) {
 
     private data class HttpReply(val code: Int, val body: String)
 
-    private fun post(apiUrl: String, apiKey: String, requestBody: JSONObject): HttpReply {
+    private fun post(
+        apiUrl: String,
+        apiKey: String,
+        requestBody: JSONObject,
+        connectMs: Int = VlmEndpoint.ANALYZE_CONNECT_TIMEOUT_MS,
+        readMs: Int = VlmEndpoint.ANALYZE_READ_TIMEOUT_MS
+    ): HttpReply {
         val connection = (URL(apiUrl).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             doOutput = true
-            connectTimeout = CONNECT_TIMEOUT
-            readTimeout = READ_TIMEOUT
+            connectTimeout = connectMs
+            readTimeout = readMs
             setRequestProperty("Content-Type", "application/json")
             setRequestProperty("Authorization", "Bearer $apiKey")
         }
@@ -238,12 +350,29 @@ class VisionLanguageAnalyzer(private val context: Context) {
                 return VlmResult("", emptyList(), false, "$providerName 返回为空（无 choices）")
             }
 
-            val text = choices.getJSONObject(0)
-                .optJSONObject("message")
-                ?.optString("content") ?: ""
+            val message = choices.getJSONObject(0).optJSONObject("message")
+            // v3.12.1：content 可能是 String，也可能是多段数组（Qwen3-VL / OpenAI 新格式）
+            val parts = mutableListOf<String>()
+            when (val content = message?.opt("content")) {
+                is String -> parts += content
+                is JSONArray -> for (i in 0 until content.length()) {
+                    val item = content.optJSONObject(i)
+                    if (item != null && item.optString("type", "text") == "text") {
+                        parts += item.optString("text", "")
+                    }
+                }
+            }
+            val reasoning = message?.optString("reasoning_content").orEmpty()
+                .ifBlank { message?.optString("reasoning").orEmpty() }
+            // 分析阶段不把 reasoning 当描述：思考过程是噪声，会污染索引
+            val text = VlmEndpoint.mergeContent(parts, reasoning, allowReasoningFallback = false)
 
             if (text.isBlank()) {
-                return VlmResult("", emptyList(), false, "$providerName 返回内容为空")
+                val hint = if (reasoning.isNotBlank()) {
+                    "$providerName 只返回思考内容（content 为空）：该思考型模型可能把 token 预算用尽，" +
+                        "请换非思考型 VL 模型或减少思考开销"
+                } else "$providerName 返回内容为空"
+                return VlmResult("", emptyList(), false, hint)
             }
 
             parseVlmText(text)
@@ -254,7 +383,7 @@ class VisionLanguageAnalyzer(private val context: Context) {
     }
 
     private fun parseVlmText(text: String): VlmResult {
-        val cleaned = text.trim()
+        val cleaned = VlmEndpoint.stripThinking(text).trim()
             .removePrefix("```json").removePrefix("```JSON").removePrefix("```")
             .removeSuffix("```").trim()
 

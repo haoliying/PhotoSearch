@@ -159,6 +159,17 @@ private data class ReleaseInfo(
 
 private val RELEASES = listOf(
     ReleaseInfo(
+        "v3.12.1", "2026-12-27", "测试连接不再卡住 · 换模型后生效 · 兼容各种 VL 模型",
+        listOf(
+            "修复「设置好 qwen3vl 后点测试一直是测试中」：旧版测试连接发纯文本请求且只用 8 个 token，超时 30+60 秒无硬兜底，思考型视觉模型响应慢、token 被 reasoning 吃光后界面长时间卡住；设置页协程也没有 finally 保证状态复位",
+            "测试连接改为带 8×8 极小图片的真实多模态请求，最长 20 秒（连接 8 秒 / 读取 15 秒 / 硬超时 20 秒）必定返回成功或具体原因，验证的是「该模型能否接收图片」",
+            "支持各种 VL 模型：宽松识别 qwen3vl / Qwen3-VL 系列（含 Thinking）/ Qwen2.5-VL / glm-4v / glm-4.5v / internvl / llava / gpt-4o-vision 等，修正纯文本黑名单对 qwen-plus-vl 等 VL 变体的误伤",
+            "推理 / 思考型模型自动放宽 token 预算（分析 4096、测试 768），响应支持 content 多段数组、reasoning_content 与 <think> 标签剥离；兼容只认 max_completion_tokens 的推理服务",
+            "修复「保存后没效果」：保存只写配置不重新分析，已有描述的照片会被计划器跳过。设置页现在明确提示，并提供「用新配置重新分析全部」二次确认入口与「多选几张 → 用大模型分析所选」轻量验证路径",
+            "新增 V318Eval 86 项，全部 14 套离线评测通过，RecallEval F1=0.933 未回归"
+        )
+    ),
+    ReleaseInfo(
         "v3.12.0", "2026-12-26", "大模型自由配置 · 错误可见 · 一键测试连接",
         listOf(
             "修复「填入硅基流动的 Key 后分析时无法提示错误」：旧版后台把 AI 失败只写进 Logcat，界面只看到「AI错误:N」计数，看不到具体原因；鉴权失败 / 模型下线 / 地址错误时还会对几万张照片逐一重试",
@@ -329,6 +340,6 @@ private fun currentVersion(context: android.content.Context): String {
         val info = context.packageManager.getPackageInfo(context.packageName, 0)
         "v${info.versionName} (${info.versionCode})"
     } catch (e: Exception) {
-        "v3.12.0 (20)"
+        "v3.12.1 (21)"
     }
 }

@@ -40,7 +40,9 @@ fun SettingsScreen(
     onOpenAbout: () -> Unit = {},
     onOpenHelp: () -> Unit = {},
     onBackgroundWatchChanged: (Boolean) -> Unit = {},
-    onVlmConfigChanged: () -> Unit = {}
+    onVlmConfigChanged: () -> Unit = {},
+    // v3.12.1：换模型后提供「用新配置重新分析全部」入口，避免配置改了却不生效
+    onReanalyzeAll: () -> Unit = {}
 ) {
     var apiKey by remember { mutableStateOf(AppConfig.getApiKey(context)) }
     var apiProvider by remember { mutableStateOf(AppConfig.getApiProvider(context)) }
@@ -49,6 +51,9 @@ fun SettingsScreen(
     var modelName by remember { mutableStateOf(AppConfig.getVlmModel(context)) }
     var testing by remember { mutableStateOf(false) }
     var testResult by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+    // v3.12.1：换模型后的「不会自动重跑」提示与全量重跑二次确认
+    var configHint by remember { mutableStateOf<String?>(null) }
+    var showReanalyzeConfirm by remember { mutableStateOf(false) }
     val testScope = rememberCoroutineScope()
     var modeId by remember { mutableStateOf(AppConfig.getVlmModeId(context)) }
     var thresholdPct by remember {
@@ -451,6 +456,16 @@ fun SettingsScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = Primary
                         )
+                        // v3.12.1：把模型类型与自动适配策略直接告诉用户
+                        if (modelName.isNotBlank()) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = VlmEndpoint.describeModel(modelName),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (VlmEndpoint.isTextOnlyModel(modelName))
+                                    MaterialTheme.colorScheme.error else OnSurface.copy(alpha = 0.7f)
+                            )
+                        }
                         Spacer(modifier = Modifier.height(10.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Button(
@@ -463,21 +478,32 @@ fun SettingsScreen(
                                     testing = true
                                     testResult = null
                                     testScope.launch {
-                                        val result = VisionLanguageAnalyzer(context).testConnection()
-                                        testResult = result.success to
-                                            (result.description.ifBlank { result.error ?: "连接失败" })
-                                        testing = false
+                                        // v3.12.1：finally 保证任何异常 / 取消都会复位，
+                                        // 不再出现「一直是测试中…」卡死
+                                        try {
+                                            val result = VisionLanguageAnalyzer(context).testConnection()
+                                            testResult = result.success to
+                                                (result.description.ifBlank { result.error ?: "连接失败" })
+                                        } catch (e: Exception) {
+                                            testResult = false to
+                                                (VlmEndpoint.formatException(e))
+                                        } finally {
+                                            testing = false
+                                        }
                                     }
                                 },
                                 enabled = !testing,
                                 colors = ButtonDefaults.buttonColors(containerColor = Secondary),
                                 shape = RoundedCornerShape(8.dp)
                             ) {
-                                Text(if (testing) "测试中…" else "测试连接", fontSize = 12.sp)
+                                Text(
+                                    if (testing) "测试中…（最长 20 秒）" else "测试连接",
+                                    fontSize = 12.sp
+                                )
                             }
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                "出错会直接显示具体原因，不必等分析开始",
+                                "会带一张极小图片真实验证收图能力，出错直接显示原因",
                                 fontSize = 10.sp,
                                 color = OnSurface.copy(alpha = 0.55f),
                                 modifier = Modifier.weight(1f)
@@ -622,6 +648,12 @@ fun SettingsScreen(
                             testResult = false to it
                         }
                     }
+                    // v3.12.1：明确告知「保存不等于重跑」，这是「改了模型没效果」的根因
+                    configHint = if (mode != VlmMode.OFF) {
+                        "配置已保存。注意：已有照片的分析结果不会自动重跑。" +
+                            "想先验证新模型，到首页多选几张 →「用大模型分析所选」；" +
+                            "要让全部照片改用新模型，点下方「用新配置重新分析全部」。"
+                    } else null
                     thresholdPct.toIntOrNull()?.let {
                         AppConfig.setUncertainThreshold(context, it.coerceIn(0, 100) / 100f)
                     }
@@ -642,6 +674,54 @@ fun SettingsScreen(
                 shape = RoundedCornerShape(8.dp)
             ) {
                 Text(if (saved) "已保存并生效 ✓" else "保存设置")
+            }
+
+            // ---------------- v3.12.1：换模型后的生效引导 ----------------
+            if (configHint != null) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.cardColors(containerColor = Surface)
+                ) {
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        Text("让新模型生效", style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold, color = OnSurface)
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(configHint!!, style = MaterialTheme.typography.bodySmall,
+                            color = OnSurface.copy(alpha = 0.75f))
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Button(
+                            onClick = { showReanalyzeConfirm = true },
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = ButtonDefaults.buttonColors(containerColor = Secondary),
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Text("用新配置重新分析全部", fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+
+            if (showReanalyzeConfirm) {
+                AlertDialog(
+                    onDismissRequest = { showReanalyzeConfirm = false },
+                    title = { Text("用新配置重新分析全部照片？") },
+                    text = {
+                        Text("会清空已有分析结果并重新跑一遍，照片很多时耗时与云端调用量都较大；" +
+                            "端侧识别也会重跑。只想验证模型是否可用时，建议先到首页多选几张 →「用大模型分析所选」。")
+                    },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            showReanalyzeConfirm = false
+                            onReanalyzeAll()
+                            onBack()
+                        }) { Text("开始重跑") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showReanalyzeConfirm = false }) { Text("取消") }
+                    }
+                )
             }
 
             // ---------------- 关于 ----------------
@@ -680,6 +760,6 @@ private fun appVersion(context: android.content.Context): String {
         val info = context.packageManager.getPackageInfo(context.packageName, 0)
         "v${info.versionName} (${info.versionCode})"
     } catch (e: Exception) {
-        "v3.12.0"
+        "v3.12.1"
     }
 }

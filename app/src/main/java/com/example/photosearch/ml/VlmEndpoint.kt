@@ -19,6 +19,14 @@ object VlmEndpoint {
     const val PROVIDER_CUSTOM = "custom"
     const val MAX_ERROR_LENGTH = 320
 
+    // v3.12.1：测试连接必须几秒内给结果，不再让用户盯着「测试中…」等 90 秒
+    const val TEST_CONNECT_TIMEOUT_MS = 8_000
+    const val TEST_READ_TIMEOUT_MS = 15_000
+    const val TEST_HARD_TIMEOUT_MS = 20_000L
+    const val ANALYZE_CONNECT_TIMEOUT_MS = 10_000
+    const val ANALYZE_READ_TIMEOUT_MS = 45_000
+    const val TEST_PROMPT = "请只回复 OK"
+
     data class Spec(
         val id: String,
         val displayName: String,
@@ -245,6 +253,76 @@ object VlmEndpoint {
         ).any { error.contains(it, ignoreCase = true) }
     }
 
+    /** 名称里出现这些词即视为视觉模型；用于避免黑名单误伤各种 VL 变体。 */
+    private val VISION_HINTS = listOf(
+        "vl", "vision", "multimodal", "omni", "llava", "4v", "internvl"
+    )
+
+    fun isVisionModelName(model: String?): Boolean {
+        val m = model?.trim()?.lowercase().orEmpty()
+        if (m.isEmpty()) return false
+        // 刻意用子串而非词边界：qwen3vl、internvl-chat、Qwen3-VL-8B 这类连写命名很常见
+        if (VISION_HINTS.any { m.contains(it) }) return true
+        // glm-4.5v / qwen2.5-v 这类「数字 + v」结尾
+        return Regex("[0-9]v([^a-z0-9]|$)").containsMatchIn(m)
+    }
+
+    /**
+     * 推理 / 思考型（含思考型 VL）：响应明显更慢、content 可能为空或带 <think>、
+     * 需要更大的 token 预算。qwen3vl、Qwen3-VL-235B-A22B-Thinking、glm-4.5v 等都属此类。
+     */
+    fun isReasoningModel(model: String?): Boolean {
+        val m = model?.trim()?.lowercase().orEmpty()
+        if (m.isEmpty()) return false
+        return listOf(
+            "qwen3", "thinking", "reasoner", "deepseek-r1", "/r1", "-r1",
+            "o1-", "o3-", "o4-", "gpt-oss", "glm-z1", "kimi-k2", "seed-oss"
+        ).any { m.contains(it) }
+    }
+
+    /** 按模型类型给 token 预算：思考型需要额外预算，否则 content 常被思考过程吃光。 */
+    fun tokenBudget(model: String?, forTest: Boolean): Int = when {
+        forTest -> if (isReasoningModel(model)) 768 else 96
+        isReasoningModel(model) -> 4096
+        else -> 1024
+    }
+
+    /** 剥离思考型模型插入的 <think>...</think>（含被 max_tokens 截断的未闭合块）。 */
+    fun stripThinking(text: String): String {
+        var s = Regex("<think>[\\s\\S]*?</think>", RegexOption.IGNORE_CASE).replace(text, "")
+        val idx = s.indexOf("<think>", ignoreCase = true)
+        if (idx >= 0) {
+            val close = s.indexOf("</think>", idx, ignoreCase = true)
+            s = if (close < 0) s.substring(0, idx) else s.substring(0, idx) + s.substring(close + 8)
+        }
+        return s.trim()
+    }
+
+    /**
+     * 归一 message.content：可能是纯文本、多段数组（Qwen3-VL / OpenAI 新格式），
+     * 或只有 reasoning_content。返回剥离思考标签后可直接解析的文本。
+     */
+    fun mergeContent(
+        parts: List<String>,
+        reasoning: String? = null,
+        allowReasoningFallback: Boolean = false
+    ): String {
+        val cleaned = stripThinking(parts.filter { it.isNotBlank() }.joinToString("\n"))
+        if (cleaned.isNotBlank()) return cleaned
+        return if (allowReasoningFallback) stripThinking(reasoning.orEmpty()) else ""
+    }
+
+    /** 设置页给用户的一句话模型类型提示。 */
+    fun describeModel(model: String?): String = when {
+        model.isNullOrBlank() -> ""
+        isTextOnlyModel(model) -> "这是纯文本模型，无法接收图片，请换成 VL 视觉模型"
+        isReasoningModel(model) && isVisionModelName(model) ->
+            "推理/思考型 VL 模型：已自动放宽超时与 token 预算，可直接使用"
+        isReasoningModel(model) -> "推理/思考型模型：已放宽超时与 token 预算；若不支持图片请换 VL 视觉模型"
+        isVisionModelName(model) -> "视觉模型（VL）：按标准多模态格式发送图片"
+        else -> "自定义模型：按标准 OpenAI 兼容多模态格式发送图片"
+    }
+
     /** 已知纯文本模型（不含视觉输入能力），用于给出明确提示而不是发一次必败的请求。 */
     fun isTextOnlyModel(model: String?, providerId: String = ""): Boolean {
         val p = if (providerId.isBlank()) null else preset(providerId)
@@ -252,9 +330,13 @@ object VlmEndpoint {
         if (p != null && p.textOnly && model?.trim() == p.modelName) return true
         val m = model?.trim()?.lowercase().orEmpty()
         if (m.isEmpty()) return false
+        // v3.12.1：VL 变体（qwen-plus-vl、glm-4v-flash 等）一律不算纯文本，
+        // 否则「支持各种 VL 模型」会被黑名单误伤
+        if (isVisionModelName(m)) return false
         return listOf(
             "deepseek-chat", "deepseek-reasoner", "gpt-3.5", "text-embedding",
-            "qwen-max", "qwen-plus", "qwen-turbo", "glm-4-plus", "glm-4-flash"
+            "qwen-max", "qwen-plus", "qwen-turbo", "glm-4-plus", "glm-4-flash",
+            "qwen3-8b", "qwen3-14b", "qwen3-32b"
         ).any { m == it || m.startsWith("$it-") }
     }
 

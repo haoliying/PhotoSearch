@@ -96,7 +96,8 @@ class MainActivity : ComponentActivity() {
                                     onOpenAbout = { showSettings = false; showAbout = true },
                                     onOpenHelp = { showSettings = false; showHelp = true },
                                     onBackgroundWatchChanged = { viewModel.setBackgroundWatch(it) },
-                                    onVlmConfigChanged = { viewModel.onVlmConfigChanged() }
+                                    onVlmConfigChanged = { viewModel.onVlmConfigChanged() },
+                                    onReanalyzeAll = { viewModel.restartAnalysis() }
                                 )
                             }
                         }

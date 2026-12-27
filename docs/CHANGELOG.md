@@ -7,9 +7,9 @@
 
 | 项目 | 值 |
 | --- | --- |
-| 版本名 | 3.12.0 |
-| versionCode | 20 |
-| 发布日期 | 2026-12-26 |
+| 版本名 | 3.12.1 |
+| versionCode | 21 |
+| 发布日期 | 2026-12-27 |
 | 包名 | `com.example.photosearch` |
 | 最低 Android | API 26（Android 8.0） |
 | 编译目标 | API 34 |
@@ -19,6 +19,7 @@
 
 | 版本 | 日期 | 主题 | 详细文档 |
 | --- | --- | --- | --- |
+| v3.12.1 | 2026-12-27 | 测试连接不再卡住 · 换模型后生效 · 兼容各种 VL 模型 | [CHANGELOG_v3.12.1.md](CHANGELOG_v3.12.1.md) |
 | v3.12.0 | 2026-12-26 | 大模型自由配置 · 错误可见 · 一键测试连接 | [CHANGELOG_v3.12.0.md](CHANGELOG_v3.12.0.md) |
 | v3.11.5 | 2026-11-15 | 修复严格档搜不到 · 匹配度口径统一 | [CHANGELOG_v3.11.5.md](CHANGELOG_v3.11.5.md) |
 | v3.11.4 | 2026-11-15 | 搜索准确度可调 · 标签与关键字匹配度门槛 | [CHANGELOG_v3.11.4.md](CHANGELOG_v3.11.4.md) |
@@ -35,6 +36,23 @@
 | v3.5.1 | 2026-11-07 | 修复相册照片不可见 | — |
 | v3.5.0 | 2026-11-07 | 搜索准确度修复、首个签名发行版 | [SEARCH_ACCURACY.md](SEARCH_ACCURACY.md) |
 | v3.1 及更早 | 初始版本 | 相册扫描、本地标签、VLM 描述、自然语言检索 | — |
+
+---
+
+## v3.12.1 · 测试连接不再卡住 · 换模型后生效 · 兼容各种 VL 模型
+
+**解决的问题**：用户反馈「设置好 qwen3vl 之后，点击测试，一直是测试中。保存后实际也没发现有效果，应支持各种 vl 模型」。
+
+**根因**：
+1. 「测试连接」发的是 `max_tokens=8` 的**纯文本**请求，超时 30 秒连接 + 60 秒读取且无硬兜底；Qwen3-VL 等思考型视觉模型会把 8 个 token 全用在 reasoning 上、响应又慢，界面便长时间停在「测试中…」。`testScope.launch` 没有 `finally`，异常 / 协程取消时 `testing` 永不复位。
+2. 纯文本测试即使通过也**没有验证模型能否收图**；响应解析只认 `message.content` 为字符串，不认多段数组、不带 `reasoning_content` 兼容、不剥离 `<think>`，对新一代 VL 模型普遍失败。
+3. 保存配置只落盘 + 重跑一次检索，**不触发任何重新分析**；已有描述或已有本地结果的照片会被计划器跳过，所以换了模型完全看不出变化。
+
+**改动**：
+- `ml/VlmEndpoint.kt` 新增 `isReasoningModel` / `isVisionModelName` / `tokenBudget` / `stripThinking` / `mergeContent` / `describeModel` 与超时常量；修正纯文本黑名单对 `qwen-plus-vl`、`qwen3vl` 等 VL 变体的误伤。
+- `ml/VisionLanguageAnalyzer.kt`：测试连接改为带 8×8 图片的**真实多模态**请求，最长 20 秒硬超时；token 预算按推理模型自适应，兼容只认 `max_completion_tokens` 的服务；响应支持 content 数组 / reasoning / 思考标签剥离。
+- `ui/screens/SettingsScreen.kt`：`try/finally` 保证状态复位、显示模型类型提示；保存后明确提示「已有结果不会自动重跑」，新增「用新配置重新分析全部」二次确认入口，并给出「多选几张 → 用大模型分析所选」的轻量验证路径。
+- 新增 `tools/V318Eval.kt`（86 项），全部 14 套离线评测通过（详见 [CHANGELOG_v3.12.1.md](CHANGELOG_v3.12.1.md)）。
 
 ---
 
