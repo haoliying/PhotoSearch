@@ -578,7 +578,9 @@ private fun SearchPanel(
         )
 
         if (ruleDescription != null && text.isNotBlank()) {
-            Text("匹配规则：$ruleDescription", fontSize = 11.sp, color = OnSurface.copy(alpha = 0.65f),
+            // v3.13.0：AI 意图解析自身已带「AI 理解：」前缀，不再叠加「匹配规则：」
+            val prefix = if (ruleDescription.startsWith("AI 理解：")) "" else "匹配规则："
+            Text("$prefix$ruleDescription", fontSize = 11.sp, color = OnSurface.copy(alpha = 0.65f),
                 modifier = Modifier.padding(top = 6.dp, start = 2.dp))
         }
 

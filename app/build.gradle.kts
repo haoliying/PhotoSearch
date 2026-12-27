@@ -11,8 +11,8 @@ android {
         applicationId = "com.example.photosearch"
         minSdk = 26
         targetSdk = 34
-        versionCode = 26
-        versionName = "3.12.6"
+        versionCode = 27
+        versionName = "3.13.0"
     }
 
     buildTypes {

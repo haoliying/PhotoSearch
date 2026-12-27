@@ -61,6 +61,8 @@ fun SettingsScreen(
     }
     var wifiOnly by remember { mutableStateOf(AppConfig.isVlmWifiOnly(context)) }
     var localEnhance by remember { mutableStateOf(AppConfig.isLocalEnhanceEnabled(context)) }
+    // v3.13.0：大模型理解搜索意图（独立于照片分析的大模型开关）
+    var llmIntentEnabled by remember { mutableStateOf(AppConfig.isLlmIntentEnabled(context)) }
     // v3.11.4：搜索准确度（标签与关键字的匹配度门槛）
     var matchAccuracy by remember { mutableStateOf(AppConfig.getMatchAccuracy(context)) }
     var parallelism by remember { mutableStateOf(AppConfig.getAnalysisParallelism(context)) }
@@ -244,6 +246,44 @@ fun SettingsScreen(
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
                         text = "关闭后检索行为与 v3.10.0 完全一致，可用于对比准确度。详细原理见「操作手册」。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Secondary
+                    )
+                }
+            }
+
+            // ---------------- v3.13.0：大模型理解搜索意图 ----------------
+            Text(
+                text = "大模型理解搜索意图",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = OnSurface
+            )
+
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                colors = CardDefaults.cardColors(containerColor = Surface)
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("用大模型理解搜索词", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                            Text(
+                                "搜索时只发 1 次纯文本请求（不传图片、不逐张分析照片），把口语化描述解析成时间、地点、核心词、同义词和排除词，再交给本地引擎秒级扫图。复用了下方配置的接口地址与 API Key，纯文本模型也可用；未配置 Key、超时或格式异常时自动降级到本地解析。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = OnSurface.copy(alpha = 0.6f)
+                            )
+                        }
+                        Switch(checked = llmIntentEnabled, onCheckedChange = { llmIntentEnabled = it; saved = false })
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "此开关与「大模型使用策略」互相独立：即使关闭了照片云端分析，也可以只让大模型帮忙理解搜索意图。",
                         style = MaterialTheme.typography.bodySmall,
                         color = Secondary
                     )
@@ -659,6 +699,7 @@ fun SettingsScreen(
                     }
                     AppConfig.setVlmWifiOnly(context, wifiOnly)
                     AppConfig.setLocalEnhanceEnabled(context, localEnhance)
+                    AppConfig.setLlmIntentEnabled(context, llmIntentEnabled)
                     // v3.11.4：保存后 onVlmConfigChanged() 会重跑一次检索，即时生效
                     AppConfig.setMatchAccuracy(context, matchAccuracy)
                     AppConfig.setAnalysisParallelism(context, parallelism)

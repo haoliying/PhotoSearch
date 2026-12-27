@@ -159,6 +159,14 @@ private data class ReleaseInfo(
 
 private val RELEASES = listOf(
     ReleaseInfo(
+        "v3.13.0", "2026-12-27", "用大模型理解搜索意图 · 只调一次、不传图、失败自动降级",
+        listOf(
+            "设置中新增「用大模型理解搜索词」开关，复用已配置的接口地址与 API Key；每次搜索只发 1 次纯文本请求，把口语化描述解析成时间、地点、核心词、同义词、排除词和 AND/OR 逻辑，再由本地引擎秒级扫图",
+            "时间 / 地点硬过滤只采信原话中确实出现的表达，杜绝大模型编造；响应支持代码块、<think> 思考块与尾逗号，格式异常或跑偏自动降级本地解析，无 Key 时零影响",
+            "搜索结果栏展示「AI 理解：…」摘要；新增 V324Eval 36 项，全部 20 套离线评测通过"
+        )
+    ),
+    ReleaseInfo(
         "v3.12.6", "2026-12-27", "修复「搜索一直转圈、没有结果」· 门控性能回到秒级",
         listOf(
             "v3.12.4 引入的标签门控对每张照片重复计算场景与别名正则，25000 张全库检索从 2 秒退化到 38.7 秒；改为每张照片一次场景解析 + O(1) 别名查表后回到 1.76 秒",
@@ -384,6 +392,6 @@ private fun currentVersion(context: android.content.Context): String {
         val info = context.packageManager.getPackageInfo(context.packageName, 0)
         "v${info.versionName} (${info.versionCode})"
     } catch (e: Exception) {
-        "v3.12.6 (26)"
+        "v3.13.0 (27)"
     }
 }

@@ -38,6 +38,8 @@ object AppConfig {
     private const val KEY_ANALYSIS_PAUSED = "analysis_paused"
     // v3.11.4：搜索准确度（标签与关键字的匹配度门槛，百分比）
     private const val KEY_MATCH_ACCURACY = "match_accuracy_percent"
+    // v3.13.0：用大模型理解搜索意图（每次搜索 1 次纯文本请求，失败自动降级）
+    private const val KEY_LLM_INTENT = "llm_search_intent_enabled"
 
     private fun prefs(context: Context): SharedPreferences {
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -287,5 +289,22 @@ object AppConfig {
                 com.example.photosearch.search.MatchAccuracy.coerce(percent)
             )
             .apply()
+    }
+
+    // ------------------------------------------------------------------
+    // v3.13.0 大模型搜索意图解析
+    // ------------------------------------------------------------------
+
+    /**
+     * 是否启用「用大模型理解搜索意图」。默认开启，但仅当已配置 API Key 时才会真正调用；
+     * 未配置 Key、请求失败或超时会自动降级到本地 IntentParser，不影响搜索。
+     * 注意：这与「大模型使用策略」（是否用大模型分析照片）是两套独立开关 ——
+     * 关闭了照片分析的大模型，也可以只让大模型帮忙理解搜索词。
+     */
+    fun isLlmIntentEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_LLM_INTENT, true)
+
+    fun setLlmIntentEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_LLM_INTENT, enabled).apply()
     }
 }

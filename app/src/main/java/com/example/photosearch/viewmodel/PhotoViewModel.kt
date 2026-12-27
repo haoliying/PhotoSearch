@@ -7,6 +7,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.photosearch.data.*
 import com.example.photosearch.ml.EnhancedImageAnalyzer
+import com.example.photosearch.ml.SearchIntentClient
 import com.example.photosearch.ml.VisionLanguageAnalyzer
 import com.example.photosearch.ml.VlmEndpoint
 import com.example.photosearch.search.*
@@ -104,7 +105,11 @@ data class PhotoSearchState(
     val analysisPaused: Boolean = false,
     // v3.11.4 搜索准确度（%）与本次检索每张结果的综合匹配度（%）
     val matchAccuracy: Int = MatchAccuracy.DEFAULT_PERCENT,
-    val matchPercents: Map<Long, Int> = emptyMap()
+    val matchPercents: Map<Long, Int> = emptyMap(),
+    /** v3.13.0：是否启用大模型理解搜索意图（与照片分析的大模型开关独立）。 */
+    val llmIntentEnabled: Boolean = true,
+    /** v3.13.0：AI 解析出的意图摘要；为 null 表示本次走本地解析。 */
+    val llmIntentSummary: String? = null
 )
 
 /** computeFilters 的产物，主线程一次性写入 StateFlow。 */
@@ -116,7 +121,9 @@ private data class FilterOutcome(
     val noTime: Int,
     val noLoc: Int,
     /** v3.11.4：photoId -> 综合匹配度(%)，供列表项展示。 */
-    val matchPercents: Map<Long, Int> = emptyMap()
+    val matchPercents: Map<Long, Int> = emptyMap(),
+    /** v3.13.0：本次命中的 AI 意图摘要（null 表示本地解析）。 */
+    val llmSummary: String? = null
 )
 
 /** v3.10.0：相册变化增量刷新的计算结果（O(N) 计算放在 Dispatchers.Default）。 */
@@ -144,6 +151,9 @@ class PhotoViewModel(application: Application) : AndroidViewModel(application) {
     private val vlmConsumeLock = Any()
     private var exifCache = ConcurrentHashMap<Long, PhotoExif>()
     private val docCache = ConceptRegistry.SearchDocCache()
+    /** v3.13.0：同一查询词缓存一次 AI 意图，调整时间/地点筛选不重复调用大模型。 */
+    @Volatile
+    private var llmIntentCache: Pair<String, SearchIntentLlm.Spec>? = null
 
     /**
      * v3.11.3：待合并进 UI 列表的增量结果。
@@ -228,7 +238,8 @@ class PhotoViewModel(application: Application) : AndroidViewModel(application) {
                     vlmUncertainThreshold = AppConfig.getUncertainThreshold(getApplication()),
                     vlmSummary = vlmSummaryOf(),
                     analysisPaused = AppConfig.isAnalysisPaused(getApplication()),
-                    matchAccuracy = AppConfig.getMatchAccuracy(getApplication())
+                    matchAccuracy = AppConfig.getMatchAccuracy(getApplication()),
+                    llmIntentEnabled = AppConfig.isLlmIntentEnabled(getApplication())
                 )
                 scheduleFilters(0)
                 extractExif(photos)
@@ -357,10 +368,15 @@ class PhotoViewModel(application: Application) : AndroidViewModel(application) {
             if (gen != filterGeneration) return@launch
             val snapshot = _state.value
             _state.value = _state.value.copy(isSearching = true, searchError = null)
+
+            // v3.13.0：一次搜索最多调用 1 次大模型做纯文本意图解析；
+            // 无 Key / 关闭开关 / 超时 / 格式非法均静默降级到本地 IntentParser。
+            val llmSpec = resolveLlmIntent(snapshot, gen)
+
             val outcome = try {
                 withContext(Dispatchers.Default) {
                     val job = currentCoroutineContext()[Job]
-                    computeFilters(snapshot, gen) { job?.isActive != false }
+                    computeFilters(snapshot, gen, llmSpec) { job?.isActive != false }
                 }
             } catch (e: CancellationException) {
                 if (gen == filterGeneration) _state.value = _state.value.copy(isSearching = false)
@@ -374,7 +390,8 @@ class PhotoViewModel(application: Application) : AndroidViewModel(application) {
                         searchError = "检索出错：${e.message ?: "未知错误"}",
                         filteredPhotos = snapshot.allPhotos,
                         searchResultCount = 0,
-                        matchPercents = emptyMap()
+                        matchPercents = emptyMap(),
+                        llmIntentSummary = null
                     )
                 }
                 return@launch
@@ -389,21 +406,67 @@ class PhotoViewModel(application: Application) : AndroidViewModel(application) {
                 noTimeCount = outcome.noTime,
                 noLocationCount = outcome.noLoc,
                 matchPercents = outcome.matchPercents,
+                llmIntentSummary = outcome.llmSummary,
                 isSearching = false,
                 searchError = null
             )
         }
     }
 
+    /**
+     * v3.13.0：调用大模型解析搜索意图。返回 null 表示走本地解析。
+     * 同一查询词的结果会被缓存，调整时间/地点筛选或准确度时不再重复请求。
+     */
+    private suspend fun resolveLlmIntent(
+        st: PhotoSearchState,
+        gen: Long
+    ): SearchIntentLlm.Spec? {
+        val q = st.searchQuery.trim()
+        if (q.length < 2 || !st.llmIntentEnabled) return null
+        val app = getApplication<Application>()
+        if (!AppConfig.hasApiKey(app)) return null
+        llmIntentCache?.let { if (it.first == q) return it.second }
+
+        val spec = VlmEndpoint.resolve(
+            AppConfig.getVlmBaseUrl(app),
+            AppConfig.getVlmModel(app),
+            AppConfig.getApiProvider(app)
+        )
+        val knownPlaces = st.availablePlaces.map { it.label }.toSet()
+        val outcome = withContext(Dispatchers.IO) {
+            SearchIntentClient.parse(
+                query = q,
+                spec = spec,
+                apiKey = AppConfig.getApiKey(app),
+                knownPlaces = knownPlaces,
+                isCancelled = { gen != filterGeneration }
+            )
+        }
+        if (gen != filterGeneration || outcome.cancelled) return null
+        if (outcome.error != null) Log.d("PhotoViewModel", "AI 意图解析降级：${outcome.error}")
+        if (outcome.spec != null) llmIntentCache = q to outcome.spec
+        return outcome.spec
+    }
+
     /** 纯计算：可在后台线程调用；返回 null 表示被取消。 */
     private fun computeFilters(
         st: PhotoSearchState,
         gen: Long,
+        llmSpec: SearchIntentLlm.Spec?,
         isActive: () -> Boolean
     ): FilterOutcome? {
         val q = st.searchQuery
-        val parsed = if (q.isBlank()) null
-        else IntentParser.parse(q, st.availablePlaces.map { it.label }.toSet(), System.currentTimeMillis())
+        val knownPlaces = st.availablePlaces.map { it.label }.toSet()
+        val parsed = if (llmSpec != null) {
+            SearchIntentLlm.toSearchIntent(
+                spec = llmSpec,
+                rawQuery = q,
+                knownPlaces = knownPlaces,
+                baseTimeRange = st.timeRange,
+                baseLocation = st.locationQuery
+            )
+        } else if (q.isBlank()) null
+        else IntentParser.parse(q, knownPlaces, System.currentTimeMillis())
 
         val time = st.timeRange ?: parsed?.timeRange
         val loc = st.locationQuery ?: parsed?.locationQuery
@@ -447,14 +510,20 @@ class PhotoViewModel(application: Application) : AndroidViewModel(application) {
             st.allPhotos.count { st.exifMap[it.id]?.hasPlace != true }
         } else 0
 
+        val description = when {
+            llmSpec != null -> SearchIntentLlm.displaySummary(llmSpec)
+            q.isBlank() -> null
+            else -> IntentParser.getDescription(q)
+        }
         return FilterOutcome(
             filtered = results.map { it.photo },
             count = results.size,
-            description = if (q.isBlank()) null else IntentParser.getDescription(q),
+            description = description,
             summary = summary,
             noTime = noTime,
             noLoc = noLoc,
-            matchPercents = results.associate { it.photo.id to it.matchPercent }
+            matchPercents = results.associate { it.photo.id to it.matchPercent },
+            llmSummary = llmSpec?.let { SearchIntentLlm.displaySummary(it) }
         )
     }
 
@@ -888,9 +957,11 @@ class PhotoViewModel(application: Application) : AndroidViewModel(application) {
             vlmSelectedCount = AppConfig.getVlmSelectedIds(app).size,
             vlmUncertainThreshold = AppConfig.getUncertainThreshold(app),
             vlmSummary = vlmSummaryOf(),
-            matchAccuracy = AppConfig.getMatchAccuracy(app)
+            matchAccuracy = AppConfig.getMatchAccuracy(app),
+            llmIntentEnabled = AppConfig.isLlmIntentEnabled(app)
         )
         docCache.clear()
+        llmIntentCache = null
         val plan = computePlan(_state.value.allPhotos)
         _state.value = _state.value.copy(
             doneCount = plan.doneCount,
