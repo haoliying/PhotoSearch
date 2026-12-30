@@ -43,7 +43,9 @@ fun SettingsScreen(
     onBackgroundWatchChanged: (Boolean) -> Unit = {},
     onVlmConfigChanged: () -> Unit = {},
     // v3.12.1：换模型后提供「用新配置重新分析全部」入口，避免配置改了却不生效
-    onReanalyzeAll: () -> Unit = {}
+    onReanalyzeAll: () -> Unit = {},
+    // v3.16：作为底部标签页嵌入时隐藏独立 TopAppBar
+    embedded: Boolean = false
 ) {
     var apiKey by remember { mutableStateOf(AppConfig.getApiKey(context)) }
     var apiProvider by remember { mutableStateOf(AppConfig.getApiProvider(context)) }
@@ -80,26 +82,34 @@ fun SettingsScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("设置", color = OnPrimary) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.Default.ArrowBack, "返回", tint = OnPrimary)
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Primary)
-            )
+            if (!embedded) {
+                TopAppBar(
+                    title = { Text("设置", color = OnPrimary) },
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.Default.ArrowBack, "返回", tint = OnPrimary)
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Primary)
+                )
+            }
         }
     ) { padding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
+                .padding(if (embedded) PaddingValues(0.dp) else padding)
                 .background(Background)
                 .verticalScroll(rememberScrollState())
-                .padding(16.dp),
+                .padding(horizontal = 16.dp, vertical = 18.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            if (embedded) {
+                Text("设置", style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold, color = OnBackground)
+                Text("云端模型、准确度与搜索意图", fontSize = 12.sp, color = Muted)
+            }
+
             // ---------------- 大模型使用方式 ----------------
             Text(
                 text = "大模型使用方式",

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- 品牌深墨底：专业影像工具视觉基调 -->
-    <color name="ic_launcher_background">#121B25</color>
-    <color name="status_bar_color">#16202B</color>
-    <color name="navigation_bar_color">#F4F3F0</color>
+    <!-- v3.16 浅色极简：象牙白底与深墨线条，和启动图标保持一致 -->
+    <color name="ic_launcher_background">#F5F3EE</color>
+    <color name="status_bar_color">#11161D</color>
+    <color name="navigation_bar_color">#F5F3EE</color>
 </resources>

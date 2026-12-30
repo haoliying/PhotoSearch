@@ -8,24 +8,32 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.*
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModelProvider
 import com.example.photosearch.ui.SwipeBackContainer
 import com.example.photosearch.ui.screens.AboutScreen
+import com.example.photosearch.ui.screens.AnalysisScreen
 import com.example.photosearch.ui.screens.HelpScreen
 import com.example.photosearch.ui.screens.HomeScreen
 import com.example.photosearch.ui.screens.PhotoDetailScreen
 import com.example.photosearch.ui.screens.SettingsScreen
-import com.example.photosearch.ui.theme.PhotoSearchTheme
+import com.example.photosearch.ui.theme.*
 import com.example.photosearch.viewmodel.PhotoViewModel
 
 class MainActivity : ComponentActivity() {
@@ -71,8 +79,8 @@ class MainActivity : ComponentActivity() {
                     color = MaterialTheme.colorScheme.background
                 ) {
                     val state by viewModel.state.collectAsState()
-                    var showSettings by remember { mutableStateOf(false) }
-                    // v3.9.0：版本说明 / 操作手册
+                    // v3.16：照片 / 分析 / 设置三标签；详情页与帮助关于仍为覆盖页
+                    var currentTab by rememberSaveable { mutableStateOf(0) }
                     var showAbout by remember { mutableStateOf(false) }
                     var showHelp by remember { mutableStateOf(false) }
 
@@ -85,20 +93,6 @@ class MainActivity : ComponentActivity() {
                         showHelp -> {
                             SwipeBackContainer(onBack = { showHelp = false }) {
                                 HelpScreen(onBack = { showHelp = false })
-                            }
-                        }
-                        showSettings -> {
-                            // v3.7.0：右滑 / 系统返回键都回到相册主页
-                            SwipeBackContainer(onBack = { showSettings = false }) {
-                                SettingsScreen(
-                                    context = this@MainActivity,
-                                    onBack = { showSettings = false },
-                                    onOpenAbout = { showSettings = false; showAbout = true },
-                                    onOpenHelp = { showSettings = false; showHelp = true },
-                                    onBackgroundWatchChanged = { viewModel.setBackgroundWatch(it) },
-                                    onVlmConfigChanged = { viewModel.onVlmConfigChanged() },
-                                    onReanalyzeAll = { viewModel.restartAnalysis() }
-                                )
                             }
                         }
                         state.selectedPhoto != null -> {
@@ -116,79 +110,163 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                         else -> {
-                            HomeScreen(
-                                photos = state.filteredPhotos,
-                                isLoading = state.isLoading,
-                                isAnalyzing = state.isAnalyzing,
-                                analysisProgress = state.analysisProgress,
-                                analysisTotal = state.analysisTotal,
-                                hasAnalyzed = state.hasAnalyzed,
-                                searchQuery = state.searchQuery,
-                                onSearch = { viewModel.search(it) },
-                                onPhotoClick = { viewModel.selectPhoto(it) },
-                                onStartAnalysis = { viewModel.startAnalysis() },
-                                onResumeAnalysis = { viewModel.resumeAnalysis() },
-                                onRestartAnalysis = { viewModel.restartAnalysis() },
-                                canResume = state.canResume,
-                                savedProgress = state.doneCount,
-                                savedTotal = state.allPhotos.size,
-                                doneCount = state.doneCount,
-                                pendingCount = state.pendingCount,
-                                searchResultCount = state.searchResultCount,
-                                suggestions = viewModel.getSuggestions(),
-                                ruleDescription = viewModel.getRuleDescription(),
-                                onSettingsClick = { showSettings = true },
-                                onOpenAbout = { showAbout = true },
-                                onOpenHelp = { showHelp = true },
-                                error = state.error,
-                                onReloadPhotos = { viewModel.reloadPhotos() },
-                                onClearSearch = { viewModel.search("") },
-                                selectionMode = state.selectionMode,
-                                selectedIds = state.selectedIds,
-                                batchReanalyzing = state.batchReanalyzing,
-                                batchProgress = state.batchProgress,
-                                batchTotal = state.batchTotal,
-                                onEnterSelection = { viewModel.enterSelectionMode() },
-                                onExitSelection = { viewModel.exitSelectionMode() },
-                                onToggleSelection = { viewModel.togglePhotoSelection(it) },
-                                onSelectAll = { viewModel.selectAllFiltered() },
-                                onBatchReanalyze = { viewModel.reanalyzeSelectedPhotos() },
-                                vlmEnabled = state.vlmModeId != "off",
-                                onAnalyzeSelectedWithVlm = { viewModel.analyzeSelectedWithVlm() },
-                                // v3.6.0 时间 / 地点联动筛选
-                                timeRange = state.timeRange,
-                                locationQuery = state.locationQuery,
-                                availablePlaces = state.availablePlaces,
-                                filterSummary = state.filterSummary,
-                                isExtractingExif = state.isExtractingExif,
-                                exifProgress = state.exifProgress,
-                                exifTotal = state.exifTotal,
-                                noTimeCount = state.noTimeCount,
-                                noLocationCount = state.noLocationCount,
-                                onTimeRangeChange = { viewModel.setTimeRange(it) },
-                                onLocationQueryChange = { viewModel.setLocationQuery(it) },
-                                onSelectPlace = { viewModel.selectPlace(it) },
-                                onClearFilters = { viewModel.clearFilters() },
-                                exifMap = state.exifMap,
-                                // v3.8.0
-                                isSearching = state.isSearching,
-                                searchError = state.searchError,
-                                exifVersion = state.exifVersion,
-                                // v3.10.0 后台守护
-                                backgroundWatchActive = state.backgroundWatchActive,
-                                backgroundWatchEnabled = state.backgroundWatchEnabled,
-                                autoAnalyzedCount = state.autoAnalyzedCount,
-                                onToggleWatch = { viewModel.setBackgroundWatch(!state.backgroundWatchEnabled) },
-                                // v3.11.2 暂停 / 继续分析
-                                analysisPaused = state.analysisPaused,
-                                onPauseAnalysis = { viewModel.pauseBackgroundAnalysis() },
-                                onContinueAnalysis = { viewModel.continueBackgroundAnalysis() },
-                                // v3.11.4 搜索准确度与匹配度展示
-                                matchAccuracy = state.matchAccuracy,
-                                matchPercents = state.matchPercents,
-                                // v3.12.0 大模型错误直达界面
-                                vlmLastError = state.vlmLastError
-                            )
+                            Column(modifier = Modifier.fillMaxSize().background(Background)) {
+                                Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                                    when (currentTab) {
+                                        0 -> HomeScreen(
+                                            photos = state.filteredPhotos,
+                                            isLoading = state.isLoading,
+                                            isAnalyzing = state.isAnalyzing,
+                                            analysisProgress = state.analysisProgress,
+                                            analysisTotal = state.analysisTotal,
+                                            hasAnalyzed = state.hasAnalyzed,
+                                            searchQuery = state.searchQuery,
+                                            onSearch = { viewModel.search(it) },
+                                            onPhotoClick = { viewModel.selectPhoto(it) },
+                                            onStartAnalysis = { viewModel.startAnalysis() },
+                                            onResumeAnalysis = { viewModel.resumeAnalysis() },
+                                            onRestartAnalysis = { viewModel.restartAnalysis() },
+                                            canResume = state.canResume,
+                                            savedProgress = state.doneCount,
+                                            savedTotal = state.allPhotos.size,
+                                            doneCount = state.doneCount,
+                                            pendingCount = state.pendingCount,
+                                            searchResultCount = state.searchResultCount,
+                                            suggestions = viewModel.getSuggestions(),
+                                            ruleDescription = viewModel.getRuleDescription(),
+                                            onOpenAbout = { showAbout = true },
+                                            onOpenHelp = { showHelp = true },
+                                            error = state.error,
+                                            onReloadPhotos = { viewModel.reloadPhotos() },
+                                            onClearSearch = { viewModel.search("") },
+                                            selectionMode = state.selectionMode,
+                                            selectedIds = state.selectedIds,
+                                            batchReanalyzing = state.batchReanalyzing,
+                                            batchProgress = state.batchProgress,
+                                            batchTotal = state.batchTotal,
+                                            onEnterSelection = { viewModel.enterSelectionMode() },
+                                            onExitSelection = { viewModel.exitSelectionMode() },
+                                            onToggleSelection = { viewModel.togglePhotoSelection(it) },
+                                            onSelectAll = { viewModel.selectAllFiltered() },
+                                            onBatchReanalyze = { viewModel.reanalyzeSelectedPhotos() },
+                                            vlmEnabled = state.vlmModeId != "off",
+                                            onAnalyzeSelectedWithVlm = { viewModel.analyzeSelectedWithVlm() },
+                                            timeRange = state.timeRange,
+                                            locationQuery = state.locationQuery,
+                                            availablePlaces = state.availablePlaces,
+                                            filterSummary = state.filterSummary,
+                                            isExtractingExif = state.isExtractingExif,
+                                            exifProgress = state.exifProgress,
+                                            exifTotal = state.exifTotal,
+                                            noTimeCount = state.noTimeCount,
+                                            noLocationCount = state.noLocationCount,
+                                            onTimeRangeChange = { viewModel.setTimeRange(it) },
+                                            onLocationQueryChange = { viewModel.setLocationQuery(it) },
+                                            onSelectPlace = { viewModel.selectPlace(it) },
+                                            onClearFilters = { viewModel.clearFilters() },
+                                            exifMap = state.exifMap,
+                                            isSearching = state.isSearching,
+                                            searchError = state.searchError,
+                                            exifVersion = state.exifVersion,
+                                            backgroundWatchActive = state.backgroundWatchActive,
+                                            backgroundWatchEnabled = state.backgroundWatchEnabled,
+                                            autoAnalyzedCount = state.autoAnalyzedCount,
+                                            onToggleWatch = { viewModel.setBackgroundWatch(!state.backgroundWatchEnabled) },
+                                            analysisPaused = state.analysisPaused,
+                                            onPauseAnalysis = { viewModel.pauseBackgroundAnalysis() },
+                                            onContinueAnalysis = { viewModel.continueBackgroundAnalysis() },
+                                            matchAccuracy = state.matchAccuracy,
+                                            matchPercents = state.matchPercents,
+                                            vlmLastError = state.vlmLastError,
+                                            onMatchAccuracyChange = { viewModel.setMatchAccuracy(it) },
+                                            onOpenSettings = { currentTab = 2 }
+                                        )
+                                        1 -> AnalysisScreen(
+                                            photoCount = state.allPhotos.size,
+                                            isAnalyzing = state.isAnalyzing,
+                                            analysisProgress = state.analysisProgress,
+                                            analysisTotal = state.analysisTotal,
+                                            hasAnalyzed = state.hasAnalyzed,
+                                            canResume = state.canResume,
+                                            doneCount = state.doneCount,
+                                            pendingCount = state.pendingCount,
+                                            isExtractingExif = state.isExtractingExif,
+                                            exifProgress = state.exifProgress,
+                                            exifTotal = state.exifTotal,
+                                            backgroundWatchActive = state.backgroundWatchActive,
+                                            backgroundWatchEnabled = state.backgroundWatchEnabled,
+                                            autoAnalyzedCount = state.autoAnalyzedCount,
+                                            analysisPaused = state.analysisPaused,
+                                            batchReanalyzing = state.batchReanalyzing,
+                                            batchProgress = state.batchProgress,
+                                            batchTotal = state.batchTotal,
+                                            vlmLastError = state.vlmLastError,
+                                            onStartAnalysis = { viewModel.startAnalysis() },
+                                            onResumeAnalysis = { viewModel.resumeAnalysis() },
+                                            onRestartAnalysis = { viewModel.restartAnalysis() },
+                                            onPauseAnalysis = { viewModel.pauseBackgroundAnalysis() },
+                                            onContinueAnalysis = { viewModel.continueBackgroundAnalysis() },
+                                            onToggleWatch = { viewModel.setBackgroundWatch(!state.backgroundWatchEnabled) },
+                                            onOpenHelp = { showHelp = true },
+                                            onOpenSettings = { currentTab = 2 }
+                                        )
+                                        2 -> SettingsScreen(
+                                            context = this@MainActivity,
+                                            onBack = { currentTab = 0 },
+                                            onOpenAbout = { showAbout = true },
+                                            onOpenHelp = { showHelp = true },
+                                            onBackgroundWatchChanged = { viewModel.setBackgroundWatch(it) },
+                                            onVlmConfigChanged = { viewModel.onVlmConfigChanged() },
+                                            onReanalyzeAll = { viewModel.restartAnalysis() },
+                                            embedded = true
+                                        )
+                                    }
+                                }
+                                NavigationBar(
+                                    containerColor = Surface,
+                                    tonalElevation = 0.dp
+                                ) {
+                                    NavigationBarItem(
+                                        selected = currentTab == 0,
+                                        onClick = { currentTab = 0 },
+                                        icon = { Icon(Icons.Default.PhotoLibrary, null) },
+                                        label = { Text("照片") },
+                                        colors = NavigationBarItemDefaults.colors(
+                                            selectedIconColor = Primary,
+                                            selectedTextColor = Primary,
+                                            indicatorColor = AccentSoft,
+                                            unselectedIconColor = Muted,
+                                            unselectedTextColor = Muted
+                                        )
+                                    )
+                                    NavigationBarItem(
+                                        selected = currentTab == 1,
+                                        onClick = { currentTab = 1 },
+                                        icon = { Icon(Icons.Default.AutoAwesome, null) },
+                                        label = { Text("分析") },
+                                        colors = NavigationBarItemDefaults.colors(
+                                            selectedIconColor = Primary,
+                                            selectedTextColor = Primary,
+                                            indicatorColor = AccentSoft,
+                                            unselectedIconColor = Muted,
+                                            unselectedTextColor = Muted
+                                        )
+                                    )
+                                    NavigationBarItem(
+                                        selected = currentTab == 2,
+                                        onClick = { currentTab = 2 },
+                                        icon = { Icon(Icons.Default.Settings, null) },
+                                        label = { Text("设置") },
+                                        colors = NavigationBarItemDefaults.colors(
+                                            selectedIconColor = Primary,
+                                            selectedTextColor = Primary,
+                                            indicatorColor = AccentSoft,
+                                            unselectedIconColor = Muted,
+                                            unselectedTextColor = Muted
+                                        )
+                                    )
+                                }
+                            }
                         }
                     }
                 }

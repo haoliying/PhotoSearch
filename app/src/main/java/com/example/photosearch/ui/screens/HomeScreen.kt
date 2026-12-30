@@ -3,7 +3,9 @@ package com.example.photosearch.ui.screens
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -24,6 +26,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -130,84 +133,79 @@ fun HomeScreen(
     // v3.11.4：搜索准确度与本次检索每张结果的综合匹配度（列表视图展示）
     matchAccuracy: Int = MatchAccuracy.DEFAULT_PERCENT,
     matchPercents: Map<Long, Int> = emptyMap(),
-    // v3.12.0：大模型分析失败的具体原因
-    vlmLastError: String? = null
+    // v3.12.0：大模型分析失败的具体原因（v3.16 起在分析页展示）
+    vlmLastError: String? = null,
+    // v3.16：直接从照片页快捷切换准确度
+    onMatchAccuracyChange: (Int) -> Unit = {},
+    onOpenSettings: () -> Unit = {}
 ) {
-    var showSearch by rememberSaveable { mutableStateOf(false) }
     var showFilters by rememberSaveable { mutableStateOf(false) }
     var listMode by rememberSaveable { mutableStateOf(false) }
     var showOverflow by remember { mutableStateOf(false) }
-    var dismissedVlmError by remember { mutableStateOf<String?>(null) }
+    var showAccuracyMenu by remember { mutableStateOf(false) }
+
+    // v3.8.0：输入框文本由 Compose 本地持有，按键立即回显，
+    // 不经过 ViewModel StateFlow 往返，也就不会被后台检索或全屏重组阻塞。
+    var searchText by rememberSaveable { mutableStateOf(searchQuery) }
+    LaunchedEffect(searchQuery) {
+        if (searchQuery.isBlank() && searchText.isNotBlank()) searchText = ""
+    }
 
     val hasQuery = searchQuery.isNotBlank()
     val hasConditions = hasQuery || filterSummary != null
+    val accuracyLabel = MatchAccuracy.labelOf(matchAccuracy)
+    val timeLabel = if (timeRange != null) TimeQueryParser.displayLabel(timeRange) else "时间"
+    val placeLabel = locationQuery?.raw?.takeIf { it.isNotBlank() } ?: "地点"
 
-    Scaffold(
-        topBar = {
-            if (selectionMode) {
-                TopAppBar(
-                    title = { Text("已选择 ${selectedIds.size} 张", color = OnPrimary) },
-                    navigationIcon = {
-                        IconButton(onClick = onExitSelection) {
-                            Icon(Icons.Default.Close, "取消多选", tint = OnPrimary)
-                        }
-                    },
-                    actions = {
-                        IconButton(onClick = onSelectAll) {
-                            Icon(Icons.Default.SelectAll, "全选", tint = OnPrimary)
-                        }
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Primary)
-                )
-            } else {
-                TopAppBar(
-                    title = {
-                        Column {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.PhotoCamera, null, tint = AccentLight,
-                                    modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text("智能相册搜索", color = OnPrimary,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.SemiBold)
-                            }
-                            if (!isLoading) {
-                                Text(
-                                    when {
-                                        // v3.11.4：把当前准确度直接显示在结果数旁，调档后立刻可见
-                                        hasConditions -> "$searchResultCount 张结果 · 准确度 $matchAccuracy%"
-                                        else -> "共 ${photos.size} 张照片"
-                                    },
-                                    color = OnPrimary.copy(alpha = 0.72f),
-                                    fontSize = 11.sp
-                                )
-                            }
-                        }
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Primary),
-                    actions = {
-                        IconButton(onClick = { showSearch = !showSearch; showFilters = false }) {
-                            Icon(
-                                if (showSearch) Icons.Default.Close else Icons.Default.Search,
-                                "搜索", tint = if (hasQuery) AccentLight else Color.White
-                            )
-                        }
-                        IconButton(onClick = { showFilters = !showFilters; showSearch = false }) {
-                            Icon(
-                                Icons.Default.Tune, "时间与地点筛选",
-                                tint = if (filterSummary != null) AccentLight else Color.White
-                            )
-                        }
-                        IconButton(onClick = { listMode = !listMode }) {
+    Column(modifier = Modifier.fillMaxSize().background(Background)) {
+        // ---------- v3.16 一体化深墨头部：品牌 / 常驻搜索 / 条件 Chip ----------
+        if (selectionMode) {
+            Surface(color = Primary, shadowElevation = 0.dp) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().statusBarsPadding()
+                        .padding(horizontal = 6.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = onExitSelection) {
+                        Icon(Icons.Default.Close, "取消多选", tint = OnPrimary)
+                    }
+                    Text("已选择 ${selectedIds.size} 张", color = OnPrimary,
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.weight(1f))
+                    IconButton(onClick = onSelectAll) {
+                        Icon(Icons.Default.SelectAll, "全选", tint = OnPrimary)
+                    }
+                }
+            }
+        } else {
+            Surface(color = Primary, shadowElevation = 0.dp) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().statusBarsPadding()
+                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                ) {
+                    // 品牌与全局入口
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier.size(8.dp).clip(CircleShape)
+                                .background(Accent)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("PHOTOSEARCH", fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold, color = OnPrimary,
+                            letterSpacing = 1.4.sp)
+                        Spacer(Modifier.weight(1f))
+                        IconButton(onClick = { listMode = !listMode }, modifier = Modifier.size(36.dp)) {
                             Icon(
                                 if (listMode) Icons.Default.Apps else Icons.Default.List,
                                 if (listMode) "切换为缩略图" else "切换为列表",
-                                tint = OnPrimary
+                                tint = OnPrimary.copy(alpha = 0.85f),
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                         Box {
-                            IconButton(onClick = { showOverflow = true }) {
-                                Icon(Icons.Default.MoreVert, "更多", tint = OnPrimary)
+                            IconButton(onClick = { showOverflow = true }, modifier = Modifier.size(36.dp)) {
+                                Icon(Icons.Default.MoreVert, "更多", tint = OnPrimary.copy(alpha = 0.85f),
+                                    modifier = Modifier.size(20.dp))
                             }
                             DropdownMenu(
                                 expanded = showOverflow,
@@ -216,7 +214,7 @@ fun HomeScreen(
                                 DropdownMenuItem(
                                     text = { Text("设置（API / 模型）") },
                                     leadingIcon = { Icon(Icons.Default.Settings, null) },
-                                    onClick = { showOverflow = false; onSettingsClick() }
+                                    onClick = { showOverflow = false; onOpenSettings() }
                                 )
                                 DropdownMenuItem(
                                     text = { Text("重新分析全部") },
@@ -262,202 +260,269 @@ fun HomeScreen(
                             }
                         }
                     }
-                )
-            }
-        },
-        bottomBar = {
-            if (selectionMode && selectedIds.isNotEmpty()) {
-                Surface(shadowElevation = 8.dp, color = Surface) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)
+
+                    Spacer(Modifier.height(10.dp))
+
+                    // 常驻搜索栏
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = PrimarySoft,
+                        border = BorderStroke(1.dp, if (hasQuery) Accent.copy(alpha = 0.7f) else PrimarySoft)
                     ) {
-                        Text("已选 ${selectedIds.size} 张", style = MaterialTheme.typography.bodySmall,
-                            color = OnSurface.copy(alpha = 0.6f))
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(
-                                onClick = onBatchReanalyze,
-                                enabled = !batchReanalyzing,
-                                modifier = Modifier.weight(1f),
-                                colors = ButtonDefaults.buttonColors(containerColor = Primary, contentColor = OnPrimary),
-                                shape = RoundedCornerShape(10.dp)
-                            ) { Text("重新分析") }
-                            if (vlmEnabled) {
-                                Button(
-                                    onClick = onAnalyzeSelectedWithVlm,
-                                    enabled = !batchReanalyzing,
-                                    modifier = Modifier.weight(1f),
-                                    colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = PrimaryDark),
-                                    shape = RoundedCornerShape(10.dp)
-                                ) { Text("用大模型分析") }
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Default.Search, null, tint = OnPrimary.copy(alpha = 0.72f),
+                                modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(10.dp))
+                            Box(modifier = Modifier.weight(1f)) {
+                                if (searchText.isEmpty()) {
+                                    Text("搜索照片、地点、时间或描述…", fontSize = 13.sp,
+                                        color = OnPrimary.copy(alpha = 0.48f))
+                                }
+                                BasicTextField(
+                                    value = searchText,
+                                    onValueChange = { searchText = it; onSearch(it) },
+                                    singleLine = true,
+                                    textStyle = TextStyle(fontSize = 13.sp, color = OnPrimary)
+                                )
+                            }
+                            if (searchText.isNotBlank()) {
+                                IconButton(
+                                    onClick = { searchText = ""; onSearch("") },
+                                    modifier = Modifier.size(26.dp)
+                                ) {
+                                    Icon(Icons.Default.Clear, "清空搜索",
+                                        tint = OnPrimary.copy(alpha = 0.72f),
+                                        modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+
+                    // 常驻条件 Chip 行
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        HeaderChip(timeLabel, timeRange != null, { showFilters = true })
+                        HeaderChip(placeLabel, locationQuery != null, { showFilters = true })
+                        Box {
+                            HeaderChip("$accuracyLabel ${matchAccuracy}%", matchAccuracy > MatchAccuracy.DEFAULT_PERCENT,
+                                { showAccuracyMenu = true })
+                            DropdownMenu(
+                                expanded = showAccuracyMenu,
+                                onDismissRequest = { showAccuracyMenu = false }
+                            ) {
+                                MatchAccuracy.PRESETS.forEach { preset ->
+                                    DropdownMenuItem(
+                                        text = { Text("${preset.label} · ${preset.percent}%   ${preset.hint}") },
+                                        onClick = {
+                                            showAccuracyMenu = false
+                                            onMatchAccuracyChange(preset.percent)
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                        if (hasConditions) {
+                            Spacer(Modifier.weight(1f))
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = PrimarySoft,
+                                modifier = Modifier.clickable {
+                                    onClearSearch(); onClearFilters(); showFilters = false
+                                }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Default.Close, null, tint = OnPrimary.copy(alpha = 0.8f),
+                                        modifier = Modifier.size(13.dp))
+                                    Spacer(Modifier.width(3.dp))
+                                    Text("清除", fontSize = 11.sp, color = OnPrimary.copy(alpha = 0.85f))
+                                }
+                            }
+                        }
+                    }
+
+                    // 空闲时的快捷搜索建议
+                    if (!hasConditions && suggestions.isNotEmpty()) {
+                        Spacer(Modifier.height(10.dp))
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(suggestions) { s ->
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = PrimarySoft.copy(alpha = 0.6f),
+                                    modifier = Modifier.clickable { searchText = s; onSearch(s) }
+                                ) {
+                                    Text(s, fontSize = 11.sp, color = OnPrimary.copy(alpha = 0.8f),
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp))
+                                }
                             }
                         }
                     }
                 }
             }
         }
-    ) { padding ->
-        Column(
-            modifier = Modifier.fillMaxSize().padding(padding).background(Background)
-        ) {
-            if (batchReanalyzing) {
-                ThinProgress("正在重新分析照片…", batchProgress, batchTotal)
-            }
-            // v3.8.0：检索在后台线程跑，用一条细进度条反馈，输入与滚动不受影响
-            if (isSearching) {
-                LinearProgressIndicator(
-                    modifier = Modifier.fillMaxWidth(),
-                    color = Primary,
-                    trackColor = ProgressTrack
-                )
-            }
 
-            // ---------- 生效条件摘要：只占一行 ----------
-            if (!selectionMode && hasConditions) {
-                ActiveConditionBar(
-                    query = searchQuery,
-                    filterSummary = filterSummary,
-                    ruleDescription = ruleDescription,
-                    resultCount = searchResultCount,
-                    onExpandSearch = { showSearch = true },
-                    onExpandFilters = { showFilters = true },
-                    onClearAll = { onClearSearch(); onClearFilters(); showSearch = false; showFilters = false },
-                    isSearching = isSearching
-                )
-            }
+        // ---------- 检索中细进度 ----------
+        if (batchReanalyzing) {
+            ThinProgress("正在重新分析照片…", batchProgress, batchTotal)
+        }
+        if (isSearching) {
+            LinearProgressIndicator(
+                modifier = Modifier.fillMaxWidth().height(3.dp),
+                color = Accent, trackColor = ProgressTrack
+            )
+        }
 
-            // ---------- 搜索面板（点开才出现） ----------
-            if (!selectionMode && showSearch) {
-                SearchPanel(
-                    query = searchQuery,
-                    onQueryChange = onSearch,
-                    suggestions = suggestions,
-                    ruleDescription = ruleDescription,
-                    onClose = { showSearch = false }
-                )
-            }
-
-            // ---------- 时间 / 地点筛选面板（点开才出现） ----------
-            if (!selectionMode && showFilters) {
-                FilterPanel(
-                    timeRange = timeRange,
-                    locationQuery = locationQuery,
-                    availablePlaces = availablePlaces,
-                    filterSummary = filterSummary,
-                    isExtractingExif = isExtractingExif,
-                    exifProgress = exifProgress,
-                    exifTotal = exifTotal,
-                    noTimeCount = noTimeCount,
-                    noLocationCount = noLocationCount,
-                    onTimeRangeChange = onTimeRangeChange,
-                    onLocationQueryChange = onLocationQueryChange,
-                    onSelectPlace = onSelectPlace,
-                    onClearFilters = onClearFilters,
-                    onClose = { showFilters = false }
-                )
-            }
-
-            // ---------- v3.12.6：检索异常提示（此时已复位搜索中状态） ----------
-            if (!selectionMode && searchError != null) {
-                Surface(
-                    color = MaterialTheme.colorScheme.errorContainer,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
+        // ---------- 结果统计 / AI 理解摘要 ----------
+        if (!selectionMode) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        "$searchError（已恢复全部照片，可换个关键词重试）",
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onErrorContainer,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        if (hasConditions)
+                            if (isSearching) "搜索中…" else "$searchResultCount 张结果 · 准确度 $matchAccuracy%"
+                        else "共 ${photos.size} 张照片 · 已分析 $doneCount 张",
+                        fontSize = 12.sp, fontWeight = FontWeight.Medium, color = OnBackground,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis
                     )
-                }
-            }
-
-            // ---------- v3.12.0：大模型出错直接提示原因，并引导到自定义配置 ----------
-            if (!selectionMode && vlmLastError != null && vlmLastError != dismissedVlmError) {
-                Surface(
-                    color = MaterialTheme.colorScheme.errorContainer,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                    if (ruleDescription != null && hasQuery) {
                         Text(
-                            "大模型分析出错：$vlmLastError",
-                            fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.onErrorContainer
+                            if (ruleDescription.startsWith("AI 理解：")) ruleDescription
+                            else "匹配规则：$ruleDescription",
+                            fontSize = 10.sp, color = Accent,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis
                         )
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            TextButton(
-                                onClick = { dismissedVlmError = vlmLastError },
-                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
-                            ) { Text("知道了", fontSize = 11.sp) }
-                            TextButton(
-                                onClick = onSettingsClick,
-                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
-                            ) { Text("去检查配置", fontSize = 11.sp) }
-                        }
                     }
                 }
-            }
-
-            // ---------- 分析状态：细条，完成即隐藏 ----------
-            if (!selectionMode) {
-                AnalysisStatusBar(
-                    isAnalyzing = isAnalyzing,
-                    hasAnalyzed = hasAnalyzed,
-                    progress = analysisProgress,
-                    total = analysisTotal,
-                    photoCount = photos.size,
-                    canResume = canResume,
-                    savedProgress = savedProgress,
-                    savedTotal = savedTotal,
-                    doneCount = doneCount,
-                    pendingCount = pendingCount,
-                    isExtractingExif = isExtractingExif,
-                    exifProgress = exifProgress,
-                    exifTotal = exifTotal,
-                    onStartAnalysis = onStartAnalysis,
-                    onResumeAnalysis = onResumeAnalysis,
-                    onRestartAnalysis = onRestartAnalysis,
-                    onOpenHelp = onOpenHelp,
-                    backgroundWatchActive = backgroundWatchActive,
-                    autoAnalyzedCount = autoAnalyzedCount,
-                    onToggleWatch = onToggleWatch,
-                    analysisPaused = analysisPaused,
-                    onPauseAnalysis = onPauseAnalysis,
-                    onContinueAnalysis = onContinueAnalysis
-                )
-            }
-
-            // ---------- 照片主体 ----------
-            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                when {
-                    isLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = Primary)
-                    }
-                    photos.isEmpty() && filterSummary != null -> EmptyState(
-                        "没有同时满足「$filterSummary」的照片。可以放宽时间区间、换个地点，或清除筛选。",
-                        "清除筛选", onClearFilters
-                    )
-                    photos.isEmpty() && hasQuery -> EmptyState("未找到匹配的照片", "清除搜索", onClearSearch)
-                    photos.isEmpty() -> EmptyState(
-                        error ?: "没有读取到相册照片。请在系统设置 → 权限中允许「照片和视频」（Android 14 请选择「始终允许所有照片」），再点下方按钮重试",
-                        "重新加载照片", onReloadPhotos
-                    )
-                    else -> key(exifVersion) {
-                        PhotoCollection(
-                            photos = photos,
-                            listMode = listMode,
-                            exifMap = exifMap,
-                            matchPercents = matchPercents,
-                            selectionMode = selectionMode,
-                            selectedIds = selectedIds,
-                            onPhotoClick = onPhotoClick,
-                            onPhotoLongClick = { onEnterSelection(); onToggleSelection(it.id) },
-                            onPhotoSelect = onToggleSelection
-                        )
+                if (hasConditions) {
+                    TextButton(onClick = { showFilters = true },
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)) {
+                        Text("筛选", fontSize = 11.sp)
                     }
                 }
             }
         }
+
+        // ---------- 时间 / 地点筛选面板（按条件 Chip 展开） ----------
+        if (!selectionMode && showFilters) {
+            FilterPanel(
+                timeRange = timeRange,
+                locationQuery = locationQuery,
+                availablePlaces = availablePlaces,
+                filterSummary = filterSummary,
+                isExtractingExif = isExtractingExif,
+                exifProgress = exifProgress,
+                exifTotal = exifTotal,
+                noTimeCount = noTimeCount,
+                noLocationCount = noLocationCount,
+                onTimeRangeChange = onTimeRangeChange,
+                onLocationQueryChange = onLocationQueryChange,
+                onSelectPlace = onSelectPlace,
+                onClearFilters = onClearFilters,
+                onClose = { showFilters = false }
+            )
+        }
+
+        // ---------- 检索异常兜底提示 ----------
+        if (!selectionMode && searchError != null) {
+            Surface(color = MaterialTheme.colorScheme.errorContainer,
+                modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    "$searchError（已恢复全部照片，可换个关键词重试）",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                )
+            }
+        }
+
+        // ---------- 照片主体 ----------
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            when {
+                isLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = Primary)
+                }
+                photos.isEmpty() && filterSummary != null -> EmptyState(
+                    "没有同时满足「$filterSummary」的照片。可以放宽时间区间、换个地点，或清除筛选。",
+                    "清除筛选", onClearFilters
+                )
+                photos.isEmpty() && hasQuery -> EmptyState("未找到匹配的照片", "清除搜索", onClearSearch)
+                photos.isEmpty() -> EmptyState(
+                    error ?: "没有读取到相册照片。请在系统设置 → 权限中允许「照片和视频」（Android 14 请选择「始终允许所有照片」），再点下方按钮重试",
+                    "重新加载照片", onReloadPhotos
+                )
+                else -> key(exifVersion) {
+                    PhotoCollection(
+                        photos = photos,
+                        listMode = listMode,
+                        exifMap = exifMap,
+                        matchPercents = matchPercents,
+                        selectionMode = selectionMode,
+                        selectedIds = selectedIds,
+                        onPhotoClick = onPhotoClick,
+                        onPhotoLongClick = { onEnterSelection(); onToggleSelection(it.id) },
+                        onPhotoSelect = onToggleSelection
+                    )
+                }
+            }
+        }
+
+        // ---------- 多选操作底栏 ----------
+        if (selectionMode && selectedIds.isNotEmpty()) {
+            Surface(shadowElevation = 8.dp, color = Surface) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)
+                ) {
+                    Text("已选 ${selectedIds.size} 张", style = MaterialTheme.typography.bodySmall,
+                        color = OnSurface.copy(alpha = 0.6f))
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = onBatchReanalyze,
+                            enabled = !batchReanalyzing,
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.buttonColors(containerColor = Primary, contentColor = OnPrimary),
+                            shape = RoundedCornerShape(10.dp)
+                        ) { Text("重新分析") }
+                        if (vlmEnabled) {
+                            Button(
+                                onClick = onAnalyzeSelectedWithVlm,
+                                enabled = !batchReanalyzing,
+                                modifier = Modifier.weight(1f),
+                                colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = PrimaryDark),
+                                shape = RoundedCornerShape(10.dp)
+                            ) { Text("用大模型分析") }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HeaderChip(label: String, active: Boolean, onClick: () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = if (active) OnPrimary else PrimarySoft,
+        border = BorderStroke(1.dp, if (active) OnPrimary else PrimarySoft),
+        modifier = Modifier.clickable(onClick = onClick)
+    ) {
+        Text(
+            label,
+            fontSize = 11.sp,
+            fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
+            color = if (active) PrimaryDark else OnPrimary.copy(alpha = 0.86f),
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+        )
     }
 }
 
@@ -1001,8 +1066,8 @@ private fun PhotoCollection(
 ) {
     if (listMode) {
         LazyColumn(
-            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier.fillMaxSize()
         ) {
             items(photos, key = { it.id }) { photo ->
@@ -1021,10 +1086,10 @@ private fun PhotoCollection(
         }
     } else {
         LazyVerticalGrid(
-            columns = GridCells.Adaptive(110.dp),
-            contentPadding = PaddingValues(8.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            columns = GridCells.Adaptive(112.dp),
+            contentPadding = PaddingValues(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
             modifier = Modifier.fillMaxSize()
         ) {
             gridItems(photos, key = { it.id }) { photo ->
@@ -1081,24 +1146,24 @@ private fun PhotoListItem(
 
     Card(
         modifier = Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onLongClick),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(12.dp),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         border = BorderStroke(if (isSelected) 2.dp else 1.dp, if (isSelected) Accent else Divider),
         colors = CardDefaults.cardColors(
             containerColor = if (isSelected) AccentSoft else Surface
         )
     ) {
-        Row(modifier = Modifier.padding(8.dp), verticalAlignment = Alignment.Top) {
+        Row(modifier = Modifier.padding(10.dp), verticalAlignment = Alignment.Top) {
             Box {
                 AsyncImage(
                     model = imageRequest,
                     contentDescription = photo.displayName,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.size(88.dp).clip(RoundedCornerShape(10.dp))
+                    modifier = Modifier.size(92.dp).clip(RoundedCornerShape(8.dp))
                 )
                 if (selectionMode) {
                     Box(
-                        modifier = Modifier.align(Alignment.TopStart).padding(4.dp).size(20.dp)
+                        modifier = Modifier.align(Alignment.TopStart).padding(5.dp).size(20.dp)
                             .clip(CircleShape)
                             .background(if (isSelected) Accent else Color.White.copy(alpha = 0.90f)),
                         contentAlignment = Alignment.Center
@@ -1109,29 +1174,30 @@ private fun PhotoListItem(
                 }
             }
 
-            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(photo.displayName, fontSize = 13.sp, fontWeight = FontWeight.Medium,
-                    color = OnSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                // v3.11.4：只在有检索条件时显示，便于对照设置页的准确度门槛
-                if (matchPercent != null) {
-                    Spacer(Modifier.height(3.dp))
-                    Text(
-                        text = "综合匹配度 $matchPercent%",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = Primary
-                    )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(photo.displayName, fontSize = 13.sp, fontWeight = FontWeight.Medium,
+                        color = OnBackground, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f))
+                    if (matchPercent != null) {
+                        Spacer(Modifier.width(6.dp))
+                        Surface(shape = RoundedCornerShape(6.dp), color = AccentSoft) {
+                            Text("$matchPercent%", fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold, color = Primary,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                        }
+                    }
                 }
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(5.dp))
                 InfoLine(Icons.Default.DateRange, timeText)
                 InfoLine(Icons.Default.Place, placeText)
                 InfoLine(Icons.Default.PhotoLibrary, infoLine)
                 if (cnTags.isNotEmpty()) {
                     Spacer(Modifier.height(6.dp))
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                         items(cnTags) { tag ->
-                            Surface(shape = RoundedCornerShape(10.dp), color = ChipBackground) {
+                            Surface(shape = RoundedCornerShape(6.dp), color = ChipBackground) {
                                 Text(tag, fontSize = 10.sp, color = ChipText,
                                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp))
                             }
@@ -1162,42 +1228,37 @@ private fun PhotoThumbnail(
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
-    Card(
-        modifier = Modifier.aspectRatio(1f).combinedClickable(onClick = onClick, onLongClick = onLongClick),
-        shape = RoundedCornerShape(10.dp),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-        border = BorderStroke(if (isSelected) 2.dp else 1.dp, if (isSelected) Accent else Divider),
-        colors = CardDefaults.cardColors(
-            containerColor = if (isSelected) AccentSoft else Color.White
-        )
+    // v3.16：照片去卡片化，直接铺满画廊；选中时才加香槟金细描边
+    Box(
+        modifier = Modifier.aspectRatio(1f).clip(RoundedCornerShape(6.dp))
+            .then(if (isSelected) Modifier.border(2.dp, Accent) else Modifier)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
     ) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            val context = LocalContext.current
-            val imageRequest = remember(photo.uri) {
-                ImageRequest.Builder(context).data(photo.uri).size(256).crossfade(false).build()
+        val context = LocalContext.current
+        val imageRequest = remember(photo.uri) {
+            ImageRequest.Builder(context).data(photo.uri).size(256).crossfade(false).build()
+        }
+        AsyncImage(
+            model = imageRequest,
+            contentDescription = photo.displayName,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize()
+        )
+        if (selectionMode) {
+            Box(
+                modifier = Modifier.align(Alignment.TopStart).padding(5.dp).size(22.dp)
+                    .clip(CircleShape)
+                    .background(if (isSelected) Accent else Color.White.copy(alpha = 0.90f)),
+                contentAlignment = Alignment.Center
+            ) {
+                if (isSelected) Icon(Icons.Default.Check, null, tint = PrimaryDark,
+                    modifier = Modifier.size(14.dp))
             }
-            AsyncImage(
-                model = imageRequest,
-                contentDescription = photo.displayName,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
+        } else if (photo.isAnalyzed) {
+            Box(
+                modifier = Modifier.align(Alignment.TopEnd).padding(5.dp).size(6.dp)
+                    .clip(CircleShape).background(Accent.copy(alpha = 0.85f))
             )
-            if (selectionMode) {
-                Box(
-                    modifier = Modifier.align(Alignment.TopStart).padding(4.dp).size(24.dp)
-                        .clip(CircleShape)
-                        .background(if (isSelected) Accent else Color.White.copy(alpha = 0.90f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (isSelected) Icon(Icons.Default.Check, null, tint = PrimaryDark,
-                        modifier = Modifier.size(16.dp))
-                }
-            } else if (photo.isAnalyzed) {
-                Box(
-                    modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).size(8.dp)
-                        .clip(CircleShape).background(Secondary)
-                )
-            }
         }
     }
 }

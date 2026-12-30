@@ -177,6 +177,15 @@ private data class ReleaseInfo(
 
 private val RELEASES = listOf(
     ReleaseInfo(
+        "v3.16.0", "2026-12-30", "浅色极简图标 + 三标签架构 · 照片页真正重排",
+        listOf(
+            "启动图标重做为浅色极简：象牙白底 + 深墨圆角取景框与镜头 + 香槟金对焦点，单一强符号、无渐变无角标；提供自适应矢量前景与各密度 / 圆形图标",
+            "新增底部三标签导航「照片 / 分析 / 设置」：首页只专注照片与搜索，分析进度、暂停继续、断点续跑与后台守护独立成「分析」页，配置集中在「设置」页",
+            "照片页常驻搜索栏与「时间 / 地点 / 准确度」条件 Chip，准确度可直接快捷切换；照片去卡片化铺满画廊，列表项信息与匹配度徽章分层更清晰",
+            "所有检索、分析、大模型与后台守护逻辑零改动；同一签名覆盖安装即可，无需重新分析照片"
+        )
+    ),
+    ReleaseInfo(
         "v3.15.0", "2026-12-27", "专业视觉体系 · 启动图标与界面全面焕新",
         listOf(
             "启动图标重做：深墨径向底 + 香槟金/象牙白取景框、镜头与放大镜几何组合，移除旧版蓝绿渐变与「V3.2」角标；提供自适应矢量前景与各密度图标 / 圆形图标",
@@ -428,6 +437,6 @@ private fun currentVersion(context: android.content.Context): String {
         val info = context.packageManager.getPackageInfo(context.packageName, 0)
         "v${info.versionName} (${info.versionCode})"
     } catch (e: Exception) {
-        "v3.15.0 (29)"
+        "v3.16.0 (30)"
     }
 }
