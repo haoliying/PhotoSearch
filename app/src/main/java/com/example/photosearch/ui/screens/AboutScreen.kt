@@ -177,6 +177,16 @@ private data class ReleaseInfo(
 
 private val RELEASES = listOf(
     ReleaseInfo(
+        "v3.17.0", "2027-01-01", "搜索结果目标定位框 · 按需框出月亮等搜索目标",
+        listOf(
+            "搜到照片后点开详情，会用已配置的视觉模型按搜索词定位目标并框出（例如搜「月亮」框出画面中的月亮），香槟金描边 + 中文标签与置信度",
+            "采用按需定位：只在打开单张搜索结果时发 1 次请求并按「照片 + 搜索词」缓存，不参与全库分析与检索，几万张照片速度不受影响",
+            "搜索结果缩略图直接叠加分析时已保存的本地对象框（猫、狗、车、人、杯子等），零联网即时可见",
+            "定位失败或模型不支持坐标时自动降级为本地框与标签高亮，给出非阻塞提示与「重新定位」入口；设置页新增「搜索结果标出目标位置」开关",
+            "检索、分析与后台守护逻辑零改动；同一签名覆盖安装即可，无需重新分析照片"
+        )
+    ),
+    ReleaseInfo(
         "v3.16.0", "2026-12-30", "浅色极简图标 + 三标签架构 · 照片页真正重排",
         listOf(
             "启动图标重做为浅色极简：象牙白底 + 深墨圆角取景框与镜头 + 香槟金对焦点，单一强符号、无渐变无角标；提供自适应矢量前景与各密度 / 圆形图标",
@@ -437,6 +447,6 @@ private fun currentVersion(context: android.content.Context): String {
         val info = context.packageManager.getPackageInfo(context.packageName, 0)
         "v${info.versionName} (${info.versionCode})"
     } catch (e: Exception) {
-        "v3.16.0 (30)"
+        "v3.17.0 (31)"
     }
 }

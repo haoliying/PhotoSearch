@@ -9,6 +9,8 @@ import android.net.Uri
 import android.util.Base64
 import com.example.photosearch.data.AppConfig
 import com.example.photosearch.data.LabelTranslator
+import com.example.photosearch.search.GroundingBox
+import com.example.photosearch.search.GroundingParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -68,6 +70,13 @@ class VisionLanguageAnalyzer(private val context: Context) {
         val error: String? = null
     )
 
+    /** v3.17.0：按需目标定位结果。boxes 为空且 success=true 表示模型确认图中没有该目标。 */
+    data class GroundingResult(
+        val boxes: List<GroundingBox> = emptyList(),
+        val success: Boolean = false,
+        val error: String? = null
+    )
+
     /** 当前生效的完整端点（供设置页回显 / 测试连接使用）。 */
     fun currentSpec(): VlmEndpoint.Spec {
         val providerId = AppConfig.getApiProvider(context)
@@ -107,6 +116,44 @@ class VisionLanguageAnalyzer(private val context: Context) {
                 analyzeWithOpenAICompatible(spec, apiKey, base64Image)
             } catch (e: Exception) {
                 VlmResult("", emptyList(), false, VlmEndpoint.formatException(e))
+            }
+        }
+    }
+
+    /**
+     * v3.17.0：按需目标定位 —— 打开某张搜索结果时，带当前搜索词发一次多模态请求，
+     * 让模型输出目标外接框（0..1000 归一化坐标）。绝不在全库分析阶段调用，
+     * 因此几万张照片的批量分析与搜索速度不受任何影响。
+     */
+    suspend fun groundObjects(uri: Uri, query: String): GroundingResult {
+        val target = query.trim()
+        if (target.isBlank()) return GroundingResult(emptyList(), true)
+        return withContext(Dispatchers.IO) {
+            val apiKey = AppConfig.getApiKey(context)
+            val spec = currentSpec()
+            val configError = VlmEndpoint.validate(apiKey, spec.apiUrl, spec.modelName)
+            if (configError != null) return@withContext GroundingResult(error = configError)
+            if (VlmEndpoint.isTextOnlyModel(spec.modelName, AppConfig.getApiProvider(context))) {
+                return@withContext GroundingResult(
+                    error = "「${spec.modelName}」是纯文本模型，无法定位图像中的目标；请换用视觉模型"
+                )
+            }
+            try {
+                val bitmap = loadAndResizeBitmap(uri, VlmEndpoint.analyzeImageMaxSide(spec.modelName))
+                    ?: return@withContext GroundingResult(error = "无法加载图片")
+                val base64Image = try {
+                    val normalized = ensureMinImageSize(bitmap)
+                    try {
+                        bitmapToBase64(normalized)
+                    } finally {
+                        if (normalized !== bitmap && !normalized.isRecycled) normalized.recycle()
+                    }
+                } finally {
+                    if (!bitmap.isRecycled) bitmap.recycle()
+                }
+                groundWithOpenAICompatible(spec, apiKey, base64Image, target)
+            } catch (e: Exception) {
+                GroundingResult(error = VlmEndpoint.formatException(e))
             }
         }
     }
@@ -293,6 +340,95 @@ class VisionLanguageAnalyzer(private val context: Context) {
             }
         } catch (e: Exception) {
             VlmResult("", emptyList(), false, VlmEndpoint.formatException(e))
+        }
+    }
+
+    private fun groundWithOpenAICompatible(
+        spec: VlmEndpoint.Spec,
+        apiKey: String,
+        base64Image: String,
+        query: String
+    ): GroundingResult {
+        val prompt = GROUNDING_PROMPT.replace("{query}", query.replace("\"", " ").take(60))
+        val budget = VlmEndpoint.tokenBudget(spec.modelName, forTest = false)
+        val requestBody = JSONObject().apply {
+            put("model", spec.modelName)
+            put("max_tokens", budget)
+            put("temperature", 0.0)
+            put("messages", JSONArray().put(JSONObject().apply {
+                put("role", "user")
+                put("content", JSONArray()
+                    .put(JSONObject().apply {
+                        put("type", "text")
+                        put("text", prompt)
+                    })
+                    .put(JSONObject().apply {
+                        put("type", "image_url")
+                        put("image_url", JSONObject().apply {
+                            put("url", "data:image/jpeg;base64,$base64Image")
+                        })
+                    })
+                )
+            }))
+        }
+        val readMs = VlmEndpoint.analyzeReadTimeoutMs(spec.modelName)
+        return try {
+            var response = post(spec.apiUrl, apiKey, requestBody,
+                VlmEndpoint.ANALYZE_CONNECT_TIMEOUT_MS, readMs)
+            if (response.code == 400 && needsMaxCompletionTokens(response.body)) {
+                requestBody.remove("max_tokens")
+                requestBody.put("max_completion_tokens", budget)
+                response = post(spec.apiUrl, apiKey, requestBody,
+                    VlmEndpoint.ANALYZE_CONNECT_TIMEOUT_MS, readMs)
+            }
+            if (response.code != 200) {
+                GroundingResult(error = VlmEndpoint.formatHttpError(response.code, response.body))
+            } else {
+                parseGroundingResponse(response.body, "${spec.displayName} / ${spec.modelName}")
+            }
+        } catch (e: Exception) {
+            GroundingResult(error = VlmEndpoint.formatException(e))
+        }
+    }
+
+    private fun parseGroundingResponse(responseBody: String, providerName: String): GroundingResult {
+        return try {
+            val json = JSONObject(responseBody)
+            if (json.has("error")) {
+                val error = json.opt("error")
+                val msg = when (error) {
+                    is JSONObject -> error.optString("message", "未知错误")
+                    is String -> error
+                    else -> "未知错误"
+                }
+                return GroundingResult(error = VlmEndpoint.extractServerMessage(msg).ifBlank { "$providerName: $msg" })
+            }
+            val choices = json.optJSONArray("choices")
+            if (choices == null || choices.length() == 0) {
+                return GroundingResult(error = "$providerName 返回为空（无 choices）")
+            }
+            val message = choices.getJSONObject(0).optJSONObject("message")
+            val parts = mutableListOf<String>()
+            when (val content = message?.opt("content")) {
+                is String -> parts += content
+                is JSONArray -> for (i in 0 until content.length()) {
+                    val item = content.optJSONObject(i)
+                    if (item != null && item.optString("type", "text") == "text") {
+                        parts += item.optString("text", "")
+                    }
+                }
+            }
+            val reasoning = message?.optString("reasoning_content").orEmpty()
+                .ifBlank { message?.optString("reasoning").orEmpty() }
+            val text = VlmEndpoint.mergeContent(parts, reasoning, allowReasoningFallback = false)
+            if (text.isBlank()) {
+                return GroundingResult(error = if (reasoning.isNotBlank()) {
+                    "$providerName 只返回了思考内容（content 为空），可换非思考型视觉模型重试"
+                } else "$providerName 返回内容为空")
+            }
+            GroundingResult(boxes = GroundingParser.parse(text), success = true)
+        } catch (e: Exception) {
+            GroundingResult(error = "解析 $providerName 定位结果失败：${VlmEndpoint.formatException(e)}")
         }
     }
 
@@ -596,4 +732,14 @@ class VisionLanguageAnalyzer(private val context: Context) {
 - 物体名必须用具体名词，不要用「物体」「东西」「物品」「景观」这类泛称，否则用户搜不到。
 - 若画面中有人光着上身 / 没穿上衣，必须在 attributes 和 keywords 里写「光膀子」。
 - 描述开头不要写「这张照片」「画面中」这类套话。""".trimIndent()
+
+    private val GROUNDING_PROMPT = """你是图像目标定位助手。用户要找的目标：「{query}」。
+只输出一个 JSON 对象，不要输出 JSON 以外的任何文字，不要用代码块包裹：
+{"boxes":[{"label":"目标名称","box":[x1,y1,x2,y2],"confidence":0.9}]}
+
+规则：
+- box 四个数字是目标外接矩形在整张图片中的归一化坐标，范围 0 到 1000（左上角 0,0，右下角 1000,1000），且 x1<x2、y1<y2。
+- 只框出与「{query}」直接对应的具体目标，最多 5 个；不要框天空、地面、背景或整张照片。
+- 如果图片中确实没有这个目标，输出 {"boxes":[]}。
+- label 用简短中文名词，confidence 为 0 到 1 的置信度。""".trimIndent()
 }

@@ -1,6 +1,7 @@
 package com.example.photosearch.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -19,8 +20,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -30,10 +36,13 @@ import com.example.photosearch.data.PhotoExif
 import com.example.photosearch.data.PhotoItem
 import com.example.photosearch.data.PhotoMetadata
 import com.example.photosearch.data.SceneType
+import com.example.photosearch.search.GroundingBox
+import com.example.photosearch.search.GroundingMatcher
 import com.example.photosearch.search.LabelReliability
 import com.example.photosearch.ui.theme.*
 import java.text.SimpleDateFormat
 import java.util.*
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -45,7 +54,14 @@ fun PhotoDetailScreen(
     isReanalyzing: Boolean = false,
     reanalyzeError: String? = null,
     exif: PhotoExif? = null,
-    onSetPlaceLabel: (Long, String) -> Unit = { _, _ -> }
+    onSetPlaceLabel: (Long, String) -> Unit = { _, _ -> },
+    // v3.17.0：搜索结果目标定位框
+    groundingBoxes: List<GroundingBox> = emptyList(),
+    groundingLoading: Boolean = false,
+    groundingError: String? = null,
+    searchQuery: String = "",
+    llmGroundingEnabled: Boolean = true,
+    onRefreshGrounding: () -> Unit = {}
 ) {
     Scaffold(
         topBar = {
@@ -77,14 +93,111 @@ fun PhotoDetailScreen(
                 .background(Background)
                 .verticalScroll(rememberScrollState())
         ) {
-            AsyncImage(
-                model = photo.uri,
-                contentDescription = photo.displayName,
-                contentScale = ContentScale.Fit,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 400.dp)
-            )
+            // ---------- v3.17.0：图片 + 目标定位框 ----------
+            val srcW = photo.metadata?.width?.takeIf { it > 0 } ?: photo.width
+            val srcH = photo.metadata?.height?.takeIf { it > 0 } ?: photo.height
+            val imageAspect = if (srcW > 0 && srcH > 0) srcW.toFloat() / srcH.toFloat() else 4f / 3f
+            var canvasWidth by remember { mutableStateOf(0) }
+            val canvasHeight = if (canvasWidth > 0)
+                (canvasWidth / imageAspect).toInt().coerceAtMost(400) else 260
+
+            Box(
+                modifier = Modifier.fillMaxWidth()
+                    .height(canvasHeight.dp)
+                    .onSizeChanged { canvasWidth = it.width }
+            ) {
+                AsyncImage(
+                    model = photo.uri,
+                    contentDescription = photo.displayName,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.matchParentSize()
+                )
+                if (groundingBoxes.isNotEmpty() && canvasWidth > 0 && srcW > 0 && srcH > 0) {
+                    Canvas(modifier = Modifier.matchParentSize()) {
+                        val stroke = 2.5.dp.toPx()
+                        val radius = 6.dp.toPx()
+                        val tagH = 18.dp.toPx()
+                        val tagPad = 5.dp.toPx()
+                        val boxPaint = android.graphics.Paint().apply { isAntiAlias = true }
+                        val textPaint = android.graphics.Paint().apply {
+                            color = android.graphics.Color.WHITE
+                            textSize = 11.dp.toPx()
+                            isAntiAlias = true
+                        }
+                        groundingBoxes.forEach { box ->
+                            val r = GroundingMatcher.fitRect(
+                                box, srcW, srcH, size.width.roundToInt(), size.height.roundToInt()
+                            ) ?: return@forEach
+                            val tl = Offset(r[0], r[1])
+                            val sz = Size(r[2], r[3])
+                            drawRoundRect(Accent.copy(alpha = 0.16f), tl, sz, CornerRadius(radius, radius))
+                            drawRoundRect(
+                                Accent, tl, sz, CornerRadius(radius, radius),
+                                style = Stroke(width = stroke)
+                            )
+                            val label = box.label.ifBlank { searchQuery }
+                            val text = "$label ${(box.confidence * 100).toInt()}%"
+                            val tw = textPaint.measureText(text)
+                            val tagY = (r[1] - tagH).coerceAtLeast(0f)
+                            boxPaint.color = android.graphics.Color.parseColor("#141A22")
+                            drawContext.canvas.nativeCanvas.drawRoundRect(
+                                r[0], tagY, r[0] + tw + tagPad * 2, tagY + tagH,
+                                radius, radius, boxPaint
+                            )
+                            drawContext.canvas.nativeCanvas.drawText(
+                                text, r[0] + tagPad, tagY + tagH - 4.dp.toPx(), textPaint
+                            )
+                        }
+                    }
+                }
+                if (searchQuery.isNotBlank() &&
+                    (groundingLoading || groundingError != null || groundingBoxes.isNotEmpty())
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = PrimaryDark.copy(alpha = 0.86f),
+                        modifier = Modifier.align(Alignment.TopEnd).padding(10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        ) {
+                            when {
+                                groundingLoading -> {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(12.dp),
+                                        strokeWidth = 1.5.dp, color = Accent
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("正在定位「$searchQuery」…", fontSize = 10.sp, color = OnPrimary)
+                                }
+                                groundingError != null -> {
+                                    Text(
+                                        "定位失败：${groundingError.orEmpty().take(24)}",
+                                        fontSize = 10.sp, color = OnPrimary,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    TextButton(
+                                        onClick = onRefreshGrounding,
+                                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+                                    ) { Text("重试", fontSize = 10.sp, color = Accent) }
+                                }
+                                else -> {
+                                    Text("已标出 ${groundingBoxes.size} 处「$searchQuery」",
+                                        fontSize = 10.sp, color = OnPrimary)
+                                    if (llmGroundingEnabled) {
+                                        Spacer(Modifier.width(4.dp))
+                                        TextButton(
+                                            onClick = onRefreshGrounding,
+                                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+                                        ) { Text("重新定位", fontSize = 10.sp, color = Accent) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
 
             Spacer(modifier = Modifier.height(16.dp))
 

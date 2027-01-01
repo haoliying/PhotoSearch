@@ -2,6 +2,7 @@ package com.example.photosearch.ui.screens
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.border
@@ -24,7 +25,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
@@ -37,6 +41,7 @@ import coil.request.ImageRequest
 import com.example.photosearch.data.PhotoExif
 import com.example.photosearch.data.PhotoItem
 import com.example.photosearch.data.chineseDisplayTags
+import com.example.photosearch.search.GroundingMatcher
 import com.example.photosearch.search.LocationQuery
 import com.example.photosearch.search.MatchAccuracy
 import com.example.photosearch.search.PlaceCatalog
@@ -47,6 +52,7 @@ import com.example.photosearch.ui.theme.*
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 
 /**
  * v3.7.0 主界面重构。
@@ -465,6 +471,7 @@ fun HomeScreen(
                         listMode = listMode,
                         exifMap = exifMap,
                         matchPercents = matchPercents,
+                        searchQuery = searchQuery,
                         selectionMode = selectionMode,
                         selectedIds = selectedIds,
                         onPhotoClick = onPhotoClick,
@@ -1059,6 +1066,8 @@ private fun PhotoCollection(
     exifMap: Map<Long, PhotoExif>,
     /** v3.11.4：仅列表视图展示，网格保持纯缩略图。 */
     matchPercents: Map<Long, Int> = emptyMap(),
+    /** v3.17.0：搜索词命中的本地对象框叠加在缩略图上（零联网）。 */
+    searchQuery: String = "",
     selectionMode: Boolean,
     selectedIds: Set<Long>,
     onPhotoClick: (PhotoItem) -> Unit,
@@ -1076,6 +1085,7 @@ private fun PhotoCollection(
                     photo = photo,
                     exif = exifMap[photo.id],
                     matchPercent = matchPercents[photo.id],
+                    searchQuery = searchQuery,
                     selectionMode = selectionMode,
                     isSelected = selectedIds.contains(photo.id),
                     onClick = {
@@ -1096,6 +1106,7 @@ private fun PhotoCollection(
             gridItems(photos, key = { it.id }) { photo ->
                 PhotoThumbnail(
                     photo = photo,
+                    searchQuery = searchQuery,
                     selectionMode = selectionMode,
                     isSelected = selectedIds.contains(photo.id),
                     onClick = {
@@ -1115,6 +1126,7 @@ private fun PhotoListItem(
     exif: PhotoExif?,
     /** v3.11.4：本次检索的综合匹配度(%)，无查询时为 null。 */
     matchPercent: Int? = null,
+    searchQuery: String = "",
     selectionMode: Boolean,
     isSelected: Boolean,
     onClick: () -> Unit,
@@ -1162,6 +1174,7 @@ private fun PhotoListItem(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.size(92.dp).clip(RoundedCornerShape(8.dp))
                 )
+                LocalGroundingOverlay(photo, searchQuery)
                 if (selectionMode) {
                     Box(
                         modifier = Modifier.align(Alignment.TopStart).padding(5.dp).size(20.dp)
@@ -1224,6 +1237,7 @@ private fun InfoLine(icon: androidx.compose.ui.graphics.vector.ImageVector, text
 @Composable
 private fun PhotoThumbnail(
     photo: PhotoItem,
+    searchQuery: String = "",
     selectionMode: Boolean,
     isSelected: Boolean,
     onClick: () -> Unit,
@@ -1245,6 +1259,7 @@ private fun PhotoThumbnail(
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize()
         )
+        LocalGroundingOverlay(photo, searchQuery)
         if (selectionMode) {
             Box(
                 modifier = Modifier.align(Alignment.TopStart).padding(5.dp).size(22.dp)
@@ -1260,6 +1275,31 @@ private fun PhotoThumbnail(
                 modifier = Modifier.align(Alignment.TopEnd).padding(5.dp).size(6.dp)
                     .clip(CircleShape).background(Accent.copy(alpha = 0.85f))
             )
+        }
+    }
+}
+
+/** v3.17.0：把本地已检测到的对象框叠加到缩略图（ContentScale.Crop，零联网）。 */
+@Composable
+private fun LocalGroundingOverlay(photo: PhotoItem, searchQuery: String) {
+    if (searchQuery.isBlank()) return
+    val boxes = remember(photo.metadata, searchQuery) {
+        GroundingMatcher.localBoxes(photo.metadata, searchQuery)
+    }
+    if (boxes.isEmpty()) return
+    val srcW = photo.metadata?.width?.takeIf { it > 0 } ?: photo.width
+    val srcH = photo.metadata?.height?.takeIf { it > 0 } ?: photo.height
+    if (srcW <= 0 || srcH <= 0) return
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        val stroke = 1.8.dp.toPx()
+        boxes.forEach { box ->
+            val r = GroundingMatcher.cropRect(
+                box, srcW, srcH, size.width.roundToInt(), size.height.roundToInt()
+            ) ?: return@forEach
+            val tl = Offset(r[0], r[1])
+            val sz = Size(r[2], r[3])
+            drawRect(Accent.copy(alpha = 0.16f), tl, sz)
+            drawRect(Accent, tl, sz, style = Stroke(width = stroke))
         }
     }
 }

@@ -109,7 +109,12 @@ data class PhotoSearchState(
     /** v3.13.0：是否启用大模型理解搜索意图（与照片分析的大模型开关独立）。 */
     val llmIntentEnabled: Boolean = true,
     /** v3.13.0：AI 解析出的意图摘要；为 null 表示本次走本地解析。 */
-    val llmIntentSummary: String? = null
+    val llmIntentSummary: String? = null,
+    // v3.17.0：打开搜索结果时按需定位的目标框（0..1 归一化）
+    val groundingBoxes: List<GroundingBox> = emptyList(),
+    val groundingLoading: Boolean = false,
+    val groundingError: String? = null,
+    val llmGroundingEnabled: Boolean = true
 )
 
 /** computeFilters 的产物，主线程一次性写入 StateFlow。 */
@@ -154,6 +159,9 @@ class PhotoViewModel(application: Application) : AndroidViewModel(application) {
     /** v3.13.0：同一查询词缓存一次 AI 意图，调整时间/地点筛选不重复调用大模型。 */
     @Volatile
     private var llmIntentCache: Pair<String, SearchIntentLlm.Spec>? = null
+    /** v3.17.0：按「照片 id + 搜索词」缓存 VLM 定位框，避免反复打开同一张重复扣费。 */
+    private val groundingCache = ConcurrentHashMap<String, List<GroundingBox>>()
+    private var groundingJob: Job? = null
 
     /**
      * v3.11.3：待合并进 UI 列表的增量结果。
@@ -958,10 +966,12 @@ class PhotoViewModel(application: Application) : AndroidViewModel(application) {
             vlmUncertainThreshold = AppConfig.getUncertainThreshold(app),
             vlmSummary = vlmSummaryOf(),
             matchAccuracy = AppConfig.getMatchAccuracy(app),
-            llmIntentEnabled = AppConfig.isLlmIntentEnabled(app)
+            llmIntentEnabled = AppConfig.isLlmIntentEnabled(app),
+            llmGroundingEnabled = AppConfig.isLlmGroundingEnabled(app)
         )
         docCache.clear()
         llmIntentCache = null
+        groundingCache.clear()
         val plan = computePlan(_state.value.allPhotos)
         _state.value = _state.value.copy(
             doneCount = plan.doneCount,
@@ -1096,8 +1106,13 @@ class PhotoViewModel(application: Application) : AndroidViewModel(application) {
                 val merged = withContext(Dispatchers.Default) {
                     _state.value.allPhotos.map { if (it.id == photo.id) updatedPhoto else it }
                 }
-                _state.value = _state.value.copy(
+                val stAfter = _state.value
+                val localBoxes = if (stAfter.selectedPhoto?.id == photo.id)
+                    GroundingMatcher.localBoxes(metadata, stAfter.searchQuery.trim())
+                else stAfter.groundingBoxes
+                _state.value = stAfter.copy(
                     selectedPhoto = updatedPhoto,
+                    groundingBoxes = localBoxes,
                     allPhotos = merged,
                     hasAnalyzed = true,
                     reanalyzingPhoto = false
@@ -1138,8 +1153,87 @@ class PhotoViewModel(application: Application) : AndroidViewModel(application) {
         scheduleFilters(if (query.isBlank()) 0L else SEARCH_DEBOUNCE_MS)
     }
 
+    /**
+     * v3.17.0：打开照片详情。
+     * 1) 立刻用本地已保存的对象检测框渲染（零联网、零延迟）；
+     * 2) 有搜索词且已配置视觉模型时，按需发 1 次定位请求框出搜索词（如「月亮」），
+     *    结果按「照片 + 搜索词」缓存；失败只显示非阻塞提示，不影响详情与本地框。
+     */
     fun selectPhoto(photo: PhotoItem?) {
-        _state.value = _state.value.copy(selectedPhoto = photo)
+        groundingJob?.cancel()
+        groundingJob = null
+        if (photo == null) {
+            _state.value = _state.value.copy(
+                selectedPhoto = null,
+                groundingBoxes = emptyList(),
+                groundingLoading = false,
+                groundingError = null
+            )
+            return
+        }
+        val st = _state.value
+        val query = st.searchQuery.trim()
+        val local = GroundingMatcher.localBoxes(photo.metadata, query)
+        _state.value = st.copy(
+            selectedPhoto = photo,
+            groundingBoxes = local,
+            groundingLoading = false,
+            groundingError = null
+        )
+        if (query.isBlank()) return
+        val app = getApplication<Application>()
+        if (!AppConfig.isLlmGroundingEnabled(app) || !AppConfig.hasApiKey(app)) return
+        val key = "$query|${photo.id}"
+        val cached = groundingCache[key]
+        if (cached != null) {
+            _state.value = _state.value.copy(groundingBoxes = GroundingMatcher.merge(cached, local))
+            return
+        }
+        launchGrounding(photo, query, local, key)
+    }
+
+    /** 详情页「重新定位」：跳过缓存重试，用于模型刚配置好或坐标不准时。 */
+    fun refreshGrounding() {
+        val photo = _state.value.selectedPhoto ?: return
+        val query = _state.value.searchQuery.trim()
+        if (query.isBlank()) return
+        val app = getApplication<Application>()
+        if (!AppConfig.isLlmGroundingEnabled(app) || !AppConfig.hasApiKey(app)) {
+            _state.value = _state.value.copy(
+                groundingError = "未启用视觉模型或未配置 API Key，无法定位；可在「设置」中开启后重试"
+            )
+            return
+        }
+        val local = GroundingMatcher.localBoxes(photo.metadata, query)
+        val key = "$query|${photo.id}"
+        groundingCache.remove(key)
+        launchGrounding(photo, query, local, key)
+    }
+
+    private fun launchGrounding(
+        photo: PhotoItem, query: String, local: List<GroundingBox>, key: String
+    ) {
+        groundingJob?.cancel()
+        groundingJob = viewModelScope.launch {
+            _state.value = _state.value.copy(groundingLoading = true, groundingError = null)
+            val result = VisionLanguageAnalyzer(getApplication<Application>())
+                .groundObjects(photo.uri, query)
+            if (!isActive || _state.value.selectedPhoto?.id != photo.id) return@launch
+            if (result.success) {
+                if (groundingCache.size >= 300) groundingCache.clear()
+                groundingCache[key] = result.boxes
+                _state.value = _state.value.copy(
+                    groundingBoxes = GroundingMatcher.merge(result.boxes, local),
+                    groundingLoading = false,
+                    groundingError = null
+                )
+            } else {
+                _state.value = _state.value.copy(
+                    groundingLoading = false,
+                    groundingError = VlmEndpoint.withConfigHint(result.error)
+                )
+            }
+        }
     }
 
     fun getShareUri(photo: PhotoItem): Uri? {

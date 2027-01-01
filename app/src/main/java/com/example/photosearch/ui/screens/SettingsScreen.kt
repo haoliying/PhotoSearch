@@ -66,6 +66,8 @@ fun SettingsScreen(
     var localEnhance by remember { mutableStateOf(AppConfig.isLocalEnhanceEnabled(context)) }
     // v3.13.0：大模型理解搜索意图（独立于照片分析的大模型开关）
     var llmIntentEnabled by remember { mutableStateOf(AppConfig.isLlmIntentEnabled(context)) }
+    // v3.17.0：打开搜索结果时按需定位目标框
+    var llmGroundingEnabled by remember { mutableStateOf(AppConfig.isLlmGroundingEnabled(context)) }
     // v3.11.4：搜索准确度（标签与关键字的匹配度门槛）
     var matchAccuracy by remember { mutableStateOf(AppConfig.getMatchAccuracy(context)) }
     var parallelism by remember { mutableStateOf(AppConfig.getAnalysisParallelism(context)) }
@@ -301,6 +303,41 @@ fun SettingsScreen(
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
                         text = "此开关与「大模型使用策略」互相独立：即使关闭了照片云端分析，也可以只让大模型帮忙理解搜索意图。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Secondary
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // ---------------- v3.17.0：搜索结果目标定位框 ----------------
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(containerColor = Surface),
+                border = BorderStroke(1.dp, Divider),
+                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("搜索结果标出目标位置", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                            Text(
+                                "搜到照片后，点开详情会用视觉模型把搜索词对应的物体框出来（如搜「月亮」框出月亮），只在打开照片时发 1 次请求并缓存，不参与全库分析，不影响几万张照片的检索速度。缩略图会直接叠加已保存的本地对象框，零联网。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = OnSurface.copy(alpha = 0.6f)
+                            )
+                        }
+                        Switch(checked = llmGroundingEnabled, onCheckedChange = { llmGroundingEnabled = it; saved = false })
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "需要视觉模型与 API Key；若模型未返回坐标或请求失败，仍保留本地对象框与标签高亮，不影响搜索。",
                         style = MaterialTheme.typography.bodySmall,
                         color = Secondary
                     )
@@ -729,6 +766,7 @@ fun SettingsScreen(
                     AppConfig.setVlmWifiOnly(context, wifiOnly)
                     AppConfig.setLocalEnhanceEnabled(context, localEnhance)
                     AppConfig.setLlmIntentEnabled(context, llmIntentEnabled)
+                    AppConfig.setLlmGroundingEnabled(context, llmGroundingEnabled)
                     // v3.11.4：保存后 onVlmConfigChanged() 会重跑一次检索，即时生效
                     AppConfig.setMatchAccuracy(context, matchAccuracy)
                     AppConfig.setAnalysisParallelism(context, parallelism)

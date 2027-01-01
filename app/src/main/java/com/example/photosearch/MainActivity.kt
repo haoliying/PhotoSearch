@@ -106,7 +106,13 @@ class MainActivity : ComponentActivity() {
                                     isReanalyzing = state.reanalyzingPhoto,
                                     reanalyzeError = state.reanalyzeError,
                                     exif = state.selectedPhoto?.let { state.exifMap[it.id] },
-                                    onSetPlaceLabel = { id, label -> viewModel.setPlaceLabel(id, label) }
+                                    onSetPlaceLabel = { id, label -> viewModel.setPlaceLabel(id, label) },
+                                    groundingBoxes = state.groundingBoxes,
+                                    groundingLoading = state.groundingLoading,
+                                    groundingError = state.groundingError,
+                                    searchQuery = state.searchQuery,
+                                    llmGroundingEnabled = state.llmGroundingEnabled,
+                                    onRefreshGrounding = { viewModel.refreshGrounding() }
                                 )
                             }
                         }

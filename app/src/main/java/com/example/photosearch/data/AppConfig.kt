@@ -40,6 +40,8 @@ object AppConfig {
     private const val KEY_MATCH_ACCURACY = "match_accuracy_percent"
     // v3.13.0：用大模型理解搜索意图（每次搜索 1 次纯文本请求，失败自动降级）
     private const val KEY_LLM_INTENT = "llm_search_intent_enabled"
+    // v3.17.0：打开搜索结果时按需调用大模型定位目标框（不参与全库分析）
+    private const val KEY_LLM_GROUNDING = "llm_grounding_enabled"
 
     private fun prefs(context: Context): SharedPreferences {
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -306,5 +308,21 @@ object AppConfig {
 
     fun setLlmIntentEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_LLM_INTENT, enabled).apply()
+    }
+
+    // ------------------------------------------------------------------
+    // v3.17.0 搜索结果目标定位框
+    // ------------------------------------------------------------------
+
+    /**
+     * 是否启用「搜索结果定位框」。默认开启，但仅当已配置 API Key 且打开详情时
+     * 才按需发 1 次多模态定位请求（并缓存），不影响全库分析与检索速度；
+     * 关闭或请求失败时仍显示本地已保存的对象检测框。
+     */
+    fun isLlmGroundingEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_LLM_GROUNDING, true)
+
+    fun setLlmGroundingEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_LLM_GROUNDING, enabled).apply()
     }
 }
